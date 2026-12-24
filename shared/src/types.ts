@@ -1,0 +1,143 @@
+export interface Vec3 {
+  x: number;
+  y: number;
+  z: number;
+}
+
+export interface Quat {
+  x: number;
+  y: number;
+  z: number;
+  w: number;
+}
+
+export interface ControlInput {
+  /** +1 = pitch up (nose up), -1 = pitch down */
+  pitch: number;
+  /** +1 = roll right (right wing down), -1 = roll left */
+  roll: number;
+  /** +1 = yaw right (nose right), -1 = yaw left */
+  yaw: number;
+  /** 0..1 engine throttle */
+  throttle: number;
+  /** 0..1 wheel brakes */
+  brakes: number;
+  /** 0..1 flap deployment (0, 0.5, 1.0) */
+  flaps: number;
+}
+
+export interface ControlSurfaceState {
+  aileron: number;
+  elevator: number;
+  rudder: number;
+  flaps: number;
+  propRpm: number;
+}
+
+/**
+ * Network-ready aircraft state snapshot for Phase 2 Colyseus synchronization.
+ */
+export interface PlayerTransformState {
+  position: Vec3;
+  quaternion: Quat;
+  linearVelocity: Vec3;
+  angularVelocity: Vec3;
+  throttle: number;
+  surfaces: ControlSurfaceState;
+}
+
+export interface FlightTelemetry {
+  airspeedMs: number;
+  groundSpeedMs: number;
+  altitudeMsl: number;
+  altitudeAgl: number;
+  verticalSpeedMs: number;
+  headingDeg: number;
+  pitchDeg: number;
+  rollDeg: number;
+  aoaDeg: number;
+  sideslipDeg: number;
+  throttle: number;
+  flaps: number;
+  brakes: number;
+  gLoad: number;
+  isGrounded: boolean;
+  isStalling: boolean;
+  isOverspeed: boolean;
+  isCrashed: boolean;
+  isOnWater: boolean;
+  fbwEnabled: boolean;
+  windSpeedMs: number;
+  windHeadingDeg: number;
+  worldPos: Vec3;
+}
+
+export interface GearSpec {
+  id: 'nose' | 'left' | 'right';
+  localAttach: Vec3;
+  restLength: number;
+  stiffness: number;
+  damping: number;
+  maxForce: number;
+  wheelRadius: number;
+  steerable: boolean;
+  braked: boolean;
+}
+
+export interface AircraftSpec {
+  mass: number;
+  wingArea: number;
+  wingspan: number;
+  aspectRatio: number;
+  maxThrust: number;
+  /** Zero-AoA lift coefficient */
+  cl0: number;
+  /** Lift slope (per radian) */
+  clAlpha: number;
+  /** Critical stall angle of attack (radians) */
+  stallAngleRad: number;
+  /** Parasitic drag coefficient */
+  cd0: number;
+  /** Oswald span efficiency factor */
+  oswaldEfficiency: number;
+  flapClBonus: number;
+  flapCdBonus: number;
+  maxSpeedMs: number;
+  inertia: Vec3;
+  controlAuthority: {
+    pitch: number;
+    roll: number;
+    yaw: number;
+  };
+  gearSpecs: GearSpec[];
+}
+
+export type IslandBiome = 'hub' | 'volcano' | 'lighthouse' | 'atoll';
+
+export interface RunwayDefinition {
+  /** World-space center of runway surface */
+  center: Vec3;
+  /** Length along heading direction (meters) */
+  length: number;
+  /** Width across runway (meters) */
+  width: number;
+  /** Heading in radians (0 = north / -Z, PI/2 = east / +X) */
+  headingRad: number;
+  /** Top surface elevation above sea level (meters) */
+  elevation: number;
+  surface: 'paved' | 'dirt';
+}
+
+export interface IslandDefinition {
+  id: string;
+  name: string;
+  biome: IslandBiome;
+  position: Vec3;
+  radius: number;
+  peakHeight: number;
+  seed: number;
+  color: string;
+  runway?: RunwayDefinition;
+}
+
+export type CameraMode = 'chase' | 'cockpit' | 'orbit';

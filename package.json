@@ -1,0 +1,15 @@
+{
+  "name": "sky-flight-monorepo",
+  "private": true,
+  "workspaces": [
+    "shared",
+    "client",
+    "server"
+  ],
+  "scripts": {
+    "dev": "npm --workspace=@sky/client run dev",
+    "build": "npm --workspace=@sky/shared run build && npm --workspace=@sky/client run build && npm --workspace=@sky/server run build",
+    "typecheck": "npm --workspace=@sky/shared run typecheck && npm --workspace=@sky/client run typecheck && npm --workspace=@sky/server run typecheck",
+    "test": "npm --workspace=@sky/client run test"
+  }
+}
