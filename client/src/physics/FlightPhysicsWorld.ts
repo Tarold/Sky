@@ -11,6 +11,7 @@ import type {
   FlightTelemetry,
   PlayerTransformState,
   RunwayDefinition,
+  SpawnAtPayload,
   Vec3,
 } from '@sky/shared';
 import { computeAeroForcesAndTorques, computeWindVelocity } from './Aerodynamics';
@@ -268,6 +269,51 @@ export class FlightPhysicsWorld {
     this.isCrashed = false;
     this.isGrounded = false;
     this.isOnWater = false;
+  }
+
+  public spawnAt(payload: SpawnAtPayload, originOffset: OriginOffset = { x: 0, y: 0, z: 0 }): void {
+    this.aircraftBody.setTranslation(
+      {
+        x: payload.position.x - originOffset.x,
+        y: payload.position.y - originOffset.y,
+        z: payload.position.z - originOffset.z,
+      },
+      true
+    );
+    this.aircraftBody.setRotation(payload.quaternion, true);
+    this.aircraftBody.setLinvel(payload.linearVelocity, true);
+    this.aircraftBody.setAngvel({ x: 0, y: 0, z: 0 }, true);
+    this.aircraftBody.resetForces(true);
+    this.aircraftBody.resetTorques(true);
+    this.world.propagateModifiedBodyPositionsToColliders();
+
+    this.fbw.reset();
+    this.isCrashed = false;
+    this.isGrounded = false;
+    this.isOnWater = false;
+
+    const airspeedMs = Math.hypot(
+      payload.linearVelocity.x,
+      payload.linearVelocity.y,
+      payload.linearVelocity.z
+    );
+    const euler = computeEulerFromQuat(payload.quaternion);
+    this.lastTelemetry = {
+      ...this.lastTelemetry,
+      airspeedMs,
+      groundSpeedMs: Math.hypot(payload.linearVelocity.x, payload.linearVelocity.z),
+      altitudeMsl: payload.position.y,
+      altitudeAgl: Math.max(0, payload.position.y),
+      verticalSpeedMs: payload.linearVelocity.y,
+      headingDeg: euler.headingDeg,
+      pitchDeg: euler.pitchDeg,
+      rollDeg: euler.rollDeg,
+      throttle: payload.throttle,
+      isGrounded: false,
+      isCrashed: false,
+      isOnWater: false,
+      worldPos: { ...payload.position },
+    };
   }
 
   public step(rawInput: ControlInput, dt: number, originOffset: OriginOffset): void {

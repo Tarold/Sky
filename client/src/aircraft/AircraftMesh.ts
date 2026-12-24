@@ -12,6 +12,7 @@ export class AircraftMesh {
   public readonly root = new THREE.Group();
   public readonly trailGroup = new THREE.Group();
 
+  private readonly accentMat: THREE.MeshStandardMaterial;
   private readonly propellerGroup = new THREE.Group();
   private readonly propDisc: THREE.Mesh;
   private readonly leftAileron: THREE.Object3D;
@@ -29,7 +30,7 @@ export class AircraftMesh {
   private readonly rightTrailMat: THREE.LineBasicMaterial;
   private trailInitialized = false;
 
-  constructor() {
+  constructor(accentColor = '#f97316') {
     const bodyMat = new THREE.MeshStandardMaterial({
       color: '#f8fafc',
       flatShading: true,
@@ -37,11 +38,12 @@ export class AircraftMesh {
       metalness: 0.12,
     });
     const accentMat = new THREE.MeshStandardMaterial({
-      color: '#f97316', // coral-orange hero livery
+      color: accentColor, // livery accent color
       flatShading: true,
       roughness: 0.4,
       metalness: 0.15,
     });
+    this.accentMat = accentMat;
     const navyMat = new THREE.MeshStandardMaterial({
       color: '#1e3a5f',
       flatShading: true,
@@ -224,6 +226,10 @@ export class AircraftMesh {
     hinge.add(mesh);
     this.root.add(hinge);
     return hinge;
+  }
+
+  public setAccentColor(hex: string): void {
+    this.accentMat.color.set(hex);
   }
 
   public shiftTrails(dx: number, dz: number): void {

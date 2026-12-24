@@ -15,6 +15,7 @@ export interface InputCallbacks {
   onResetRunway: () => void;
   onResetAirStart: () => void;
   onToggleHelp: () => void;
+  onOpenChat?: () => void;
 }
 
 /**
@@ -38,6 +39,13 @@ export class InputManager {
   private readonly onKeyDown = (e: KeyboardEvent) => {
     if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
     const code = e.code;
+
+    if (code === 'Enter' && !e.repeat && this.callbacks.onOpenChat) {
+      e.preventDefault();
+      this.keys.clear();
+      this.callbacks.onOpenChat();
+      return;
+    }
 
     if (
       code === 'Space' ||
@@ -82,6 +90,19 @@ export class InputManager {
   };
 
   public sample(dt: number): ControlInput {
+    const active = document.activeElement;
+    if (active instanceof HTMLInputElement || active instanceof HTMLTextAreaElement) {
+      this.keys.clear();
+      return {
+        pitch: 0,
+        roll: 0,
+        yaw: 0,
+        throttle: this.throttle,
+        brakes: 0,
+        flaps: this.flaps,
+      };
+    }
+
     let pitch = 0;
     let roll = 0;
     let yaw = 0;

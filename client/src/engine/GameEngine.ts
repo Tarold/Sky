@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import RAPIER from '@dimforge/rapier3d-compat';
-import { FIXED_TIMESTEP, WORLD_ISLANDS } from '@sky/shared';
+import { FIXED_TIMESTEP, WORLD_ISLANDS, type SpawnAtPayload } from '@sky/shared';
 import { FlightPhysicsWorld } from '../physics/FlightPhysicsWorld';
 import { FloatingOrigin } from '../world/FloatingOrigin';
 import { Ocean, sampleOceanWaveHeight } from '../world/Ocean';
@@ -11,6 +11,10 @@ import { FlightCamera } from '../camera/FlightCamera';
 import { InputManager } from '../input/InputManager';
 import { EngineAudio } from '../audio/EngineAudio';
 import { useFlightStore } from '../store/flightStore';
+import { useMultiplayerStore } from '../store/multiplayerStore';
+import { RemoteAircraftManager } from '../network/RemoteAircraftManager';
+import { MultiplayerClient } from '../network/MultiplayerClient';
+import { publishMarkers } from '../network/markerBridge';
 
 const TELEMETRY_INTERVAL_SEC = 0.04; // 25 Hz HUD update rate
 const FOG_COLOR = new THREE.Color('#c2e7ff');
@@ -37,9 +41,12 @@ export class GameEngine {
   private skyAndClouds: SkyAndClouds | null = null;
   private islands: BuiltIsland[] = [];
   private aircraft: AircraftMesh | null = null;
+  private remoteAircraft: RemoteAircraftManager | null = null;
+  private multiplayer: MultiplayerClient | null = null;
   private flightCamera: FlightCamera | null = null;
   private input: InputManager | null = null;
   private readonly audio = new EngineAudio();
+  private toastTimer: number | null = null;
 
   private lastFrameMs = 0;
   private accumulator = 0;
@@ -136,11 +143,20 @@ export class GameEngine {
       return built;
     });
 
-    // Player aircraft mesh & trails
-    const aircraft = new AircraftMesh();
+    // Player aircraft mesh & trails (trails live in local scene space so shiftTrails does not double-shift)
+    const initialColor = useMultiplayerStore.getState().liveryColor;
+    const aircraft = new AircraftMesh(initialColor);
     scene.add(aircraft.root);
-    worldRoot.add(aircraft.trailGroup);
+    scene.add(aircraft.trailGroup);
     this.aircraft = aircraft;
+
+    // Remote multiplayer aircraft manager & Colyseus client
+    const remoteAircraft = new RemoteAircraftManager(scene);
+    this.remoteAircraft = remoteAircraft;
+    const multiplayer = new MultiplayerClient(remoteAircraft, (payload) => {
+      this.spawnAt(payload);
+    });
+    this.multiplayer = multiplayer;
 
     // Register floating origin listeners
     this.floatingOrigin.onShift((dx, dz) => {
@@ -148,6 +164,7 @@ export class GameEngine {
       worldRoot.position.x -= dx;
       worldRoot.position.z -= dz;
       aircraft.shiftTrails(dx, dz);
+      remoteAircraft.shiftOrigin(dx, dz);
       flightCamera.shiftOrigin(dx, dz);
     });
 
@@ -158,6 +175,7 @@ export class GameEngine {
       onResetRunway: () => this.resetToRunway(),
       onResetAirStart: () => this.resetToAirStart(),
       onToggleHelp: () => useFlightStore.getState().toggleShowControls(),
+      onOpenChat: () => useMultiplayerStore.getState().setChatOpen(true),
     });
     this.input = input;
 
@@ -171,8 +189,22 @@ export class GameEngine {
       toggleMute: () => this.toggleMute(),
     });
 
+    useMultiplayerStore.getState().registerActions({
+      reconnect: () => this.multiplayer?.reconnectNow(),
+      sendChat: (text) => this.multiplayer?.sendChat(text),
+      joinFriend: (sessionId) => this.multiplayer?.joinFriend(sessionId),
+      updateProfile: (nickname, color) => {
+        const cleanName = nickname.trim().slice(0, 18) || useMultiplayerStore.getState().nickname;
+        this.aircraft?.setAccentColor(color);
+        this.multiplayer?.updateProfile(cleanName, color);
+      },
+    });
+
     // Spawn on Hub runway & snap camera
     this.resetToRunway();
+
+    // Connect to Colyseus open world (falls back gracefully to offline solo mode)
+    multiplayer.connect();
 
     // Unlock audio on first pointer or key interaction
     const unlockAudio = () => this.audio.unlock();
@@ -204,6 +236,7 @@ export class GameEngine {
     const { dx, dz } = this.floatingOrigin.reset();
     this.physics.shiftOrigin(dx, dz);
     this.worldRoot.position.set(0, 0, 0);
+    this.remoteAircraft?.shiftOrigin(dx, dz);
     this.input.throttle = 0;
     this.input.flaps = 0;
     this.physics.resetToRunway(this.floatingOrigin.offset);
@@ -214,6 +247,7 @@ export class GameEngine {
       new THREE.Vector3(state.position.x, state.position.y, state.position.z),
       new THREE.Quaternion(state.quaternion.x, state.quaternion.y, state.quaternion.z, state.quaternion.w)
     );
+    this.multiplayer?.notifyReset();
     useFlightStore.getState().setTelemetry(this.physics.getTelemetry());
   }
 
@@ -222,6 +256,7 @@ export class GameEngine {
     const { dx, dz } = this.floatingOrigin.reset();
     this.physics.shiftOrigin(dx, dz);
     this.worldRoot.position.set(0, 0, 0);
+    this.remoteAircraft?.shiftOrigin(dx, dz);
     this.input.throttle = 0.72;
     this.input.flaps = 0;
     this.physics.resetToAirStart(this.floatingOrigin.offset);
@@ -232,7 +267,50 @@ export class GameEngine {
       new THREE.Vector3(state.position.x, state.position.y, state.position.z),
       new THREE.Quaternion(state.quaternion.x, state.quaternion.y, state.quaternion.z, state.quaternion.w)
     );
+    this.multiplayer?.notifyReset();
     useFlightStore.getState().setTelemetry(this.physics.getTelemetry());
+  }
+
+  public spawnAt(payload: SpawnAtPayload): void {
+    if (!this.physics || !this.aircraft || !this.flightCamera || !this.input || !this.worldRoot) return;
+    const { dx, dz } = this.floatingOrigin.reset();
+    this.physics.shiftOrigin(dx, dz);
+    this.worldRoot.position.set(0, 0, 0);
+    this.remoteAircraft?.shiftOrigin(dx, dz);
+
+    this.input.throttle = payload.throttle;
+    this.input.flaps = 0;
+    this.physics.spawnAt(payload, this.floatingOrigin.offset);
+    this.floatingOrigin.checkAndShift(this.physics.getTransformState().position);
+    this.aircraft.resetTrails();
+
+    const state = this.physics.getTransformState();
+    const speed = Math.hypot(
+      state.linearVelocity.x,
+      state.linearVelocity.y,
+      state.linearVelocity.z
+    );
+    this.aircraft.updateVisuals(state, state.surfaces, this.physics.getPropAngle(), speed);
+    this.flightCamera.snapToTarget(
+      new THREE.Vector3(state.position.x, state.position.y, state.position.z),
+      new THREE.Quaternion(state.quaternion.x, state.quaternion.y, state.quaternion.z, state.quaternion.w)
+    );
+    useFlightStore.getState().setTelemetry(this.physics.getTelemetry());
+
+    if (payload.reason === 'join_friend' && payload.targetNickname) {
+      this.showToast(`Joined ${payload.targetNickname} in formation`);
+    }
+  }
+
+  private showToast(message: string): void {
+    useMultiplayerStore.getState().setToast(message);
+    if (this.toastTimer !== null) {
+      window.clearTimeout(this.toastTimer);
+    }
+    this.toastTimer = window.setTimeout(() => {
+      this.toastTimer = null;
+      useMultiplayerStore.getState().setToast(null);
+    }, 3200);
   }
 
   public toggleFbw(): void {
@@ -296,6 +374,17 @@ export class GameEngine {
     const latestState = physics.getTransformState();
     const telemetry = physics.getTelemetry();
 
+    // Send local world-space transform to multiplayer server (~20 Hz)
+    this.multiplayer?.sendTransform(
+      {
+        ...latestState,
+        position: this.floatingOrigin.toWorldPos(latestState.position),
+      },
+      telemetry.isGrounded,
+      telemetry.isCrashed,
+      frameDt
+    );
+
     // Update aircraft visuals & wingtip trails
     aircraft.updateVisuals(
       latestState,
@@ -317,6 +406,21 @@ export class GameEngine {
       latestState.quaternion.w
     );
     flightCamera.update(targetPos, targetQuat, telemetry.airspeedMs, frameDt);
+
+    // Update remote multiplayer aircraft & emit 60 FPS projected friend markers
+    if (this.remoteAircraft) {
+      const markers = this.remoteAircraft.update(
+        nowMs,
+        frameDt,
+        this.floatingOrigin,
+        flightCamera.camera,
+        this.container.clientWidth || window.innerWidth,
+        this.container.clientHeight || window.innerHeight,
+        telemetry.worldPos,
+        useMultiplayerStore.getState().players
+      );
+      publishMarkers(markers);
+    }
 
     // Keep shadow frustum centered near the aircraft
     if (this.sunLight) {
@@ -352,6 +456,13 @@ export class GameEngine {
       this.rafId = null;
     }
     window.removeEventListener('resize', this.onResize);
+    if (this.toastTimer !== null) {
+      window.clearTimeout(this.toastTimer);
+      this.toastTimer = null;
+    }
+    publishMarkers([]);
+    this.multiplayer?.dispose();
+    this.remoteAircraft?.dispose();
     this.input?.dispose();
     this.flightCamera?.dispose();
     this.aircraft?.dispose();

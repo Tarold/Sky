@@ -10,9 +10,13 @@ import {
 } from 'lucide-react';
 import { WORLD_ISLANDS } from '@sky/shared';
 import { useFlightStore } from '../store/flightStore';
+import { useMultiplayerStore } from '../store/multiplayerStore';
 import { ArtificialHorizon } from './ArtificialHorizon';
 import { CompassBar } from './CompassBar';
 import { MiniRadar } from './MiniRadar';
+import { FriendMarkersOverlay } from './FriendMarkersOverlay';
+import { MultiplayerPanel } from './MultiplayerPanel';
+import { RadioChat } from './RadioChat';
 
 export function HudOverlay() {
   const telemetry = useFlightStore((s) => s.telemetry);
@@ -24,6 +28,9 @@ export function HudOverlay() {
   const error = useFlightStore((s) => s.error);
   const actions = useFlightStore((s) => s.actions);
   const toggleShowControls = useFlightStore((s) => s.toggleShowControls);
+  const remotePlayersMap = useMultiplayerStore((s) => s.players);
+  const toast = useMultiplayerStore((s) => s.toast);
+  const remotePlayers = Object.values(remotePlayersMap);
 
   const kts = telemetry.airspeedMs * 1.94384;
   const kmh = telemetry.airspeedMs * 3.6;
@@ -55,19 +62,24 @@ export function HudOverlay() {
   }
 
   return (
-    <div className="pointer-events-none fixed inset-0 flex flex-col justify-between p-4 text-white">
-      {/* Top Bar: Branding, Compass, Quick Action Controls */}
-      <div className="flex items-start justify-between gap-4">
-        {/* Left badge */}
-        <div className="pointer-events-auto flex shrink-0 items-center gap-2.5 whitespace-nowrap rounded-full border border-white/20 bg-slate-950/45 px-3.5 py-1.5 shadow-lg backdrop-blur-md">
-          <Plane className="h-4 w-4 shrink-0 text-amber-400" />
-          <div className="leading-tight">
-            <div className="text-xs font-bold tracking-wider text-white">HORIZON SKY</div>
-            <div className="text-[10px] text-sky-200/80">
-              {nearestName} · {distKm.toFixed(1)} km
+    <>
+      <FriendMarkersOverlay />
+      <div className="pointer-events-none fixed inset-0 flex flex-col justify-between p-4 text-white">
+        {/* Top Bar: Branding, Multiplayer Pill, Compass, Quick Action Controls */}
+        <div className="flex items-start justify-between gap-4">
+          {/* Left badge + multiplayer status pill */}
+          <div className="flex shrink-0 items-center gap-2">
+            <div className="pointer-events-auto flex shrink-0 items-center gap-2.5 whitespace-nowrap rounded-full border border-white/20 bg-slate-950/45 px-3.5 py-1.5 shadow-lg backdrop-blur-md">
+              <Plane className="h-4 w-4 shrink-0 text-amber-400" />
+              <div className="leading-tight">
+                <div className="text-xs font-bold tracking-wider text-white">HORIZON SKY</div>
+                <div className="text-[10px] text-sky-200/80">
+                  {nearestName} · {distKm.toFixed(1)} km
+                </div>
+              </div>
             </div>
+            <MultiplayerPanel />
           </div>
-        </div>
 
         {/* Center compass */}
         <CompassBar headingDeg={telemetry.headingDeg} worldPos={telemetry.worldPos} />
@@ -162,14 +174,21 @@ export function HudOverlay() {
                 <span className="font-mono text-right">C (+ Drag to look)</span>
                 <span className="text-slate-400">Runway / Air</span>
                 <span className="font-mono text-right">R / T</span>
+                <span className="text-slate-400">Radio Chat</span>
+                <span className="font-mono text-right">Enter</span>
               </div>
             </div>
           )}
         </div>
       </div>
 
-      {/* Center Warning Alerts */}
+      {/* Center Warning Alerts & Toast */}
       <div className="flex flex-col items-center justify-center gap-2">
+        {toast && (
+          <div className="rounded-full border border-emerald-300/50 bg-slate-950/75 px-4 py-1.5 text-xs font-semibold tracking-wide text-emerald-200 shadow-lg backdrop-blur-md">
+            {toast}
+          </div>
+        )}
         {!ready && (
           <div className="rounded-full border border-white/20 bg-slate-950/60 px-4 py-1.5 text-xs font-medium tracking-wider text-sky-200 backdrop-blur-md">
             INITIALIZING PHYSICS ENGINE...
@@ -213,8 +232,10 @@ export function HudOverlay() {
 
       {/* Bottom Instruments Row */}
       <div className="flex items-end justify-between gap-4">
-        {/* Left: Airspeed, Altitude, Throttle */}
-        <div className="flex items-end gap-2.5">
+        {/* Left: Radio Chat stacked cleanly above Airspeed, Altitude, Throttle */}
+        <div className="flex flex-col items-start">
+          <RadioChat />
+          <div className="flex items-end gap-2.5">
           {/* Speed */}
           <div className="rounded-2xl border border-white/20 bg-slate-950/45 px-3.5 py-2.5 shadow-lg backdrop-blur-md">
             <div className="text-[9px] font-semibold tracking-widest text-sky-200/80">AIRSPEED</div>
@@ -264,6 +285,7 @@ export function HudOverlay() {
             </div>
           </div>
         </div>
+        </div>
 
         {/* Center: Artificial Horizon */}
         <ArtificialHorizon
@@ -287,9 +309,14 @@ export function HudOverlay() {
                 : 'AIRBORNE'}
             </div>
           </div>
-          <MiniRadar headingDeg={telemetry.headingDeg} worldPos={telemetry.worldPos} />
+          <MiniRadar
+            headingDeg={telemetry.headingDeg}
+            worldPos={telemetry.worldPos}
+            remotePlayers={remotePlayers}
+          />
         </div>
       </div>
     </div>
+    </>
   );
 }

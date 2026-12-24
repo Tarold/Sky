@@ -1,15 +1,16 @@
 import { WORLD_ISLANDS } from '@sky/shared';
-import type { Vec3 } from '@sky/shared';
+import type { RemotePlayerInfo, Vec3 } from '@sky/shared';
 
 interface MiniRadarProps {
   headingDeg: number;
   worldPos: Vec3;
+  remotePlayers?: RemotePlayerInfo[];
 }
 
 const RADAR_RADIUS_PX = 62;
 const RADAR_RANGE_M = 2800;
 
-export function MiniRadar({ headingDeg, worldPos }: MiniRadarProps) {
+export function MiniRadar({ headingDeg, worldPos, remotePlayers = [] }: MiniRadarProps) {
   const size = RADAR_RADIUS_PX * 2 + 8;
   const cx = size / 2;
   const cy = size / 2;
@@ -72,6 +73,33 @@ export function MiniRadar({ headingDeg, worldPos }: MiniRadarProps) {
                 r={isHub ? 4.5 : 3.5}
                 fill={island.color}
                 stroke="rgba(255,255,255,0.85)"
+                strokeWidth={1}
+              />
+            </g>
+          );
+        })}
+
+        {/* Remote pilots */}
+        {remotePlayers.map((pilot) => {
+          const dx = pilot.worldPos.x - worldPos.x;
+          const dz = pilot.worldPos.z - worldPos.z;
+          const rx = dx * cosH + dz * sinH;
+          const ry = -dx * sinH + dz * cosH;
+          const scale = (RADAR_RADIUS_PX - 6) / RADAR_RANGE_M;
+          let sx = rx * scale;
+          let sy = ry * scale;
+          const len = Math.hypot(sx, sy);
+          const maxLen = RADAR_RADIUS_PX - 6;
+          if (len > maxLen) {
+            sx = (sx / len) * maxLen;
+            sy = (sy / len) * maxLen;
+          }
+          return (
+            <g key={pilot.sessionId} transform={`translate(${cx + sx} ${cy + sy})`}>
+              <polygon
+                points="0,-4 4,0 0,4 -4,0"
+                fill={pilot.color}
+                stroke="#ffffff"
                 strokeWidth={1}
               />
             </g>

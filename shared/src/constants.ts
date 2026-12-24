@@ -128,3 +128,47 @@ export const WORLD_ISLANDS: IslandDefinition[] = [
 ];
 
 export const HUB_ISLAND = WORLD_ISLANDS[0];
+
+export const ROOM_NAMES = {
+  OPEN_WORLD: 'open_world',
+  STORY_INSTANCE: 'story_instance',
+  AIR_RACE: 'air_race',
+} as const;
+
+export const NET_SEND_RATE_HZ = 20;
+export const SERVER_PATCH_RATE_MS = 50;
+export const INTERPOLATION_DELAY_MS = 100;
+export const MAX_EXTRAPOLATION_MS = 250;
+export const AOI_RADIUS_METERS = 6000;
+export const AOI_SYNC_INTERVAL_MS = 200;
+export const MAX_ALLOWED_SPEED_MS = 175;
+export const MAX_ALLOWED_ANGULAR_SPEED_RAD = 12;
+export const MAX_ALLOWED_ALTITUDE_M = 12000;
+export const MIN_ALLOWED_ALTITUDE_M = -15;
+export const MAX_CHAT_LENGTH = 160;
+export const CHAT_RATE_LIMIT_MS = 600;
+export const MAX_NICKNAME_LENGTH = 18;
+export const DEFAULT_SERVER_PORT = 2567;
+
+export const AIRCRAFT_LIVERY_COLORS = [
+  '#f97316',
+  '#38bdf8',
+  '#22c55e',
+  '#ec4899',
+  '#eab308',
+  '#a855f7',
+  '#14b8a6',
+  '#ef4444',
+] as const;
+
+export const NET_MESSAGES = {
+  STATE_UPDATE: 'state_update',
+  CHAT_SEND: 'chat_send',
+  CHAT_MESSAGE: 'chat_message',
+  JOIN_FRIEND: 'join_friend',
+  SPAWN_AT: 'spawn_at',
+  UPDATE_PROFILE: 'update_profile',
+  NOTIFY_RESET: 'notify_reset',
+  AOI_ENTER: 'aoi_enter',
+  AOI_LEAVE: 'aoi_leave',
+} as const;

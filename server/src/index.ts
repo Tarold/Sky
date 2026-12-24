@@ -1,17 +1,32 @@
-import { WORLD_ISLANDS, FIXED_TIMESTEP } from '@sky/shared';
+import { fileURLToPath } from 'node:url';
+import path from 'node:path';
+import {
+  AOI_RADIUS_METERS,
+  DEFAULT_SERVER_PORT,
+  FIXED_TIMESTEP,
+  ROOM_NAMES,
+  SERVER_PATCH_RATE_MS,
+  WORLD_ISLANDS,
+} from '@sky/shared';
+import { createGameServer } from './createServer';
 
-/**
- * Placeholder server entrypoint for Phase 2 (Colyseus multiplayer rooms & event manager).
- */
-export const ROOM_NAMES = {
-  OPEN_WORLD: 'open_world',
-  STORY_INSTANCE: 'story_instance',
-  AIR_RACE: 'air_race',
-} as const;
+export { ROOM_NAMES, createGameServer };
 
 export const SERVER_CONFIG = {
   tickRateHz: Math.round(1 / FIXED_TIMESTEP),
   islandCount: WORLD_ISLANDS.length,
-  aoiRadiusMeters: 6000,
-  patchRateMs: 50,
+  aoiRadiusMeters: AOI_RADIUS_METERS,
+  patchRateMs: SERVER_PATCH_RATE_MS,
 } as const;
+
+const currentFile = fileURLToPath(import.meta.url);
+const entryFile = process.argv[1] ? path.resolve(process.argv[1]) : '';
+
+if (entryFile === currentFile) {
+  const port = Number(process.env.PORT ?? DEFAULT_SERVER_PORT);
+  const { gameServer } = createGameServer();
+  gameServer.listen(port).then(() => {
+    console.log(`[Horizon Sky] Colyseus server listening on ws://localhost:${port}`);
+    console.log(`[Horizon Sky] Health endpoint: http://localhost:${port}/health`);
+  });
+}

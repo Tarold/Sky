@@ -141,3 +141,91 @@ export interface IslandDefinition {
 }
 
 export type CameraMode = 'chase' | 'cockpit' | 'orbit';
+
+export interface ClientTransformPayload {
+  x: number;
+  y: number;
+  z: number;
+  qx: number;
+  qy: number;
+  qz: number;
+  qw: number;
+  vx: number;
+  vy: number;
+  vz: number;
+  avx: number;
+  avy: number;
+  avz: number;
+  throttle: number;
+  aileron: number;
+  elevator: number;
+  rudder: number;
+  flaps: number;
+  propRpm: number;
+  isGrounded: boolean;
+  isCrashed: boolean;
+  seq: number;
+  clientTime: number;
+}
+
+export interface RemotePlayerInfo {
+  sessionId: string;
+  nickname: string;
+  color: string;
+  isGrounded: boolean;
+  isCrashed: boolean;
+  nearestIsland: string;
+  worldPos: Vec3;
+  inAoi: boolean;
+}
+
+export interface RadioMessage {
+  id: string;
+  senderId: string;
+  senderName: string;
+  senderColor: string;
+  channel: 'global' | 'system';
+  text: string;
+  timestamp: number;
+}
+
+export interface SpawnAtPayload {
+  position: Vec3;
+  quaternion: Quat;
+  linearVelocity: Vec3;
+  throttle: number;
+  reason: 'join_friend' | 'hub_runway' | 'air_start';
+  targetNickname?: string;
+}
+
+export type MultiplayerStatus = 'disconnected' | 'connecting' | 'connected' | 'offline';
+
+export interface AoiEnterPayload {
+  sessionId: string;
+  x: number;
+  y: number;
+  z: number;
+  qx: number;
+  qy: number;
+  qz: number;
+  qw: number;
+  vx: number;
+  vy: number;
+  vz: number;
+  avx: number;
+  avy: number;
+  avz: number;
+  throttle: number;
+  aileron: number;
+  elevator: number;
+  rudder: number;
+  flaps: number;
+  propRpm: number;
+  isGrounded: boolean;
+  isCrashed: boolean;
+  serverTime: number;
+}
+
+export interface AoiLeavePayload {
+  sessionId: string;
+}
