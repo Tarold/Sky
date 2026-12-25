@@ -6,6 +6,7 @@ export class PilotRosterSchema extends Schema {
   @type('string') nickname = '';
   @type('string') color = '#f97316';
   @type('string') aircraftId = 'horizon-bush';
+  @type('int8') dockedSlot = -1;
   @type('boolean') isGrounded = true;
   @type('boolean') isCrashed = false;
   @type('string') nearestIsland = 'Horizon Hub';
@@ -41,6 +42,7 @@ export class AircraftStateSchema extends Schema {
 }
 
 export class OpenWorldState extends Schema {
+  @type('float64') worldTimeSec = 0;
   @type({ map: PilotRosterSchema }) roster = new MapSchema<PilotRosterSchema>();
 
   @filterChildren(function (

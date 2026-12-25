@@ -5,12 +5,20 @@ interface MiniRadarProps {
   headingDeg: number;
   worldPos: Vec3;
   remotePlayers?: RemotePlayerInfo[];
+  mothershipPos?: Vec3;
+  mothershipHeadingDeg?: number;
 }
 
 const RADAR_RADIUS_PX = 58;
 const RADAR_RANGE_M = 2800;
 
-export function MiniRadar({ headingDeg, worldPos, remotePlayers = [] }: MiniRadarProps) {
+export function MiniRadar({
+  headingDeg,
+  worldPos,
+  remotePlayers = [],
+  mothershipPos,
+  mothershipHeadingDeg = 0,
+}: MiniRadarProps) {
   const size = RADAR_RADIUS_PX * 2 + 8;
   const cx = size / 2;
   const cy = size / 2;
@@ -134,6 +142,34 @@ export function MiniRadar({ headingDeg, worldPos, remotePlayers = [] }: MiniRada
             </g>
           );
         })}
+
+        {/* Zanbani Mothership Hub beacon */}
+        {mothershipPos && (() => {
+          const dx = mothershipPos.x - worldPos.x;
+          const dz = mothershipPos.z - worldPos.z;
+          const rx = dx * cosH + dz * sinH;
+          const ry = -dx * sinH + dz * cosH;
+          const scale = (RADAR_RADIUS_PX - 6) / RADAR_RANGE_M;
+          let sx = rx * scale;
+          let sy = ry * scale;
+          const len = Math.hypot(sx, sy);
+          const maxLen = RADAR_RADIUS_PX - 6;
+          if (len > maxLen) {
+            sx = (sx / len) * maxLen;
+            sy = (sy / len) * maxLen;
+          }
+          const relHeading = mothershipHeadingDeg - headingDeg;
+          return (
+            <g transform={`translate(${cx + sx} ${cy + sy}) rotate(${relHeading})`}>
+              <polygon
+                points="0,-5.5 4.2,3.5 0,1.6 -4.2,3.5"
+                fill="#ef4444"
+                stroke="#fde68a"
+                strokeWidth={0.9}
+              />
+            </g>
+          );
+        })()}
 
         {/* Player aircraft chevron pointing up */}
         <polygon

@@ -2,6 +2,7 @@ import { useMemo } from 'react';
 import { estimateFlightMetrics } from '@sky/shared';
 import { useFlightStore, type HudMode, type PauseMenuTab } from '../store/flightStore';
 import { useAircraftStore } from '../store/aircraftStore';
+import { useMothershipStore } from '../store/mothershipStore';
 import { MultiplayerPanel } from './MultiplayerPanel';
 
 const TABS: { id: PauseMenuTab; label: string }[] = [
@@ -30,6 +31,7 @@ const KEYBINDS: { action: string; keys: string }[] = [
   { action: 'Runway Reset', keys: 'R' },
   { action: 'Air Start', keys: 'T' },
   { action: 'Radio Chat', keys: 'Enter' },
+  { action: 'Launch (Hangar)', keys: 'Space' },
   { action: 'Menu', keys: 'Esc' },
 ];
 
@@ -48,6 +50,7 @@ export function PauseMenu() {
   const catalog = useAircraftStore((s) => s.catalog);
   const activeAircraftId = useAircraftStore((s) => s.activeAircraftId);
   const selectAircraft = useAircraftStore((s) => s.selectAircraft);
+  const mothershipActions = useMothershipStore((s) => s.actions);
 
   const metricsMap = useMemo(() => {
     const map = new Map<string, ReturnType<typeof estimateFlightMetrics>>();
@@ -139,6 +142,28 @@ export function PauseMenu() {
                   >
                     <div className="text-xs font-semibold text-amber-200">Air Start</div>
                     <div className="text-[10px] text-amber-200/60">210m MSL · T</div>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      mothershipActions.spawnAtMothershipHub();
+                      close();
+                    }}
+                    className="cursor-pointer rounded border border-red-400/45 bg-red-500/15 px-3 py-2.5 text-left font-mono transition hover:border-red-300/70 hover:bg-red-500/25"
+                  >
+                    <div className="text-xs font-semibold text-red-200">Zanbani Hub</div>
+                    <div className="text-[10px] text-red-200/65">Dock in Hangar</div>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      mothershipActions.spawnAtMothershipApproach();
+                      close();
+                    }}
+                    className="cursor-pointer rounded border border-emerald-400/40 bg-emerald-500/10 px-3 py-2.5 text-left font-mono transition hover:border-emerald-300/65 hover:bg-emerald-500/20"
+                  >
+                    <div className="text-xs font-semibold text-emerald-200">Zanbani Approach</div>
+                    <div className="text-[10px] text-emerald-200/60">220m Final · Rear Bay</div>
                   </button>
                 </div>
               </div>

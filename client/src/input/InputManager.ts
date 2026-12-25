@@ -18,6 +18,8 @@ export interface InputCallbacks {
   onToggleMenu: () => void;
   onOpenChat?: () => void;
   isBlocked?: () => boolean;
+  isDocked?: () => boolean;
+  onLaunchFromMothership?: () => void;
 }
 
 /**
@@ -68,6 +70,13 @@ export class InputManager {
       return;
     }
 
+    if (code === 'Space' && !e.repeat && this.callbacks.isDocked?.()) {
+      e.preventDefault();
+      this.keys.clear();
+      this.callbacks.onLaunchFromMothership?.();
+      return;
+    }
+
     if (
       code === 'Space' ||
       code === 'ArrowUp' ||
@@ -112,6 +121,18 @@ export class InputManager {
   };
 
   public sample(dt: number): ControlInput {
+    if (this.callbacks.isDocked?.()) {
+      this.keys.clear();
+      return {
+        pitch: 0,
+        roll: 0,
+        yaw: 0,
+        throttle: 0,
+        brakes: 1,
+        flaps: 0,
+      };
+    }
+
     const active = document.activeElement;
     if (
       this.callbacks.isBlocked?.() ||

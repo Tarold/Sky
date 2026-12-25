@@ -1,9 +1,17 @@
 import * as THREE from 'three';
 import {
+  AOI_RADIUS_METERS,
   DEFAULT_AIRCRAFT_DESIGN,
+  ZANBANI_CONFIG,
+  aircraftDesignToSpec,
   cloneAircraftDesign,
+  computeGearRestHeight,
+  computeHangarSlotWorldTransform,
   getAircraftById,
+  isWithinAoi,
+  mothershipLocalToWorld,
   type AircraftDesign,
+  type MothershipPose,
   type RemotePlayerInfo,
   type Vec3,
 } from '@sky/shared';
@@ -130,7 +138,9 @@ export class RemoteAircraftManager {
     viewportW: number,
     viewportH: number,
     localWorldPos: Vec3,
-    rosterPlayers: Record<string, RemotePlayerInfo>
+    rosterPlayers: Record<string, RemotePlayerInfo>,
+    mothershipPose?: MothershipPose,
+    hideMothershipMarker = false
   ): ProjectedFriendMarker[] {
     const markers: ProjectedFriendMarker[] = [];
     const seenIds = new Set<string>();
@@ -141,7 +151,13 @@ export class RemoteAircraftManager {
     const projectWorldPoint = (
       worldPos: Vec3,
       anchorOffsetY: number,
-      meta: { sessionId: string; nickname: string; color: string; inAoi: boolean }
+      meta: {
+        sessionId: string;
+        nickname: string;
+        color: string;
+        inAoi: boolean;
+        kind?: 'pilot' | 'mothership';
+      }
     ) => {
       const local = floatingOrigin.toLocalPos(worldPos);
       this.tmpWorld.set(local.x, local.y + anchorOffsetY, local.z);
@@ -204,11 +220,85 @@ export class RemoteAircraftManager {
         onScreen,
         inAoi: meta.inAoi,
         angleRad,
+        kind: meta.kind ?? 'pilot',
       });
     };
 
-    // Update active AOI remote aircraft meshes
+    // Lock docked remote pilots directly to their Zanbani hangar bay pad (zero lag)
+    if (mothershipPose) {
+      for (const player of Object.values(rosterPlayers)) {
+        if (player.dockedSlot < 0) continue;
+        const aircraftId = player.aircraftId || DEFAULT_AIRCRAFT_DESIGN.id;
+        const gearRestHeight = computeGearRestHeight(
+          aircraftDesignToSpec(getAircraftById(aircraftId))
+        );
+        const parked = computeHangarSlotWorldTransform(
+          player.dockedSlot,
+          mothershipPose,
+          gearRestHeight
+        );
+
+        const withinRange = isWithinAoi(localWorldPos, parked.position, AOI_RADIUS_METERS);
+        if (withinRange) {
+          let entry = this.entries.get(player.sessionId);
+          if (!entry) {
+            const mesh = new AircraftMesh(buildRemoteDesign(aircraftId, player.color));
+            this.scene.add(mesh.root);
+            this.scene.add(mesh.trailGroup);
+            entry = {
+              mesh,
+              interpolator: new RemoteInterpolator(),
+              propAngle: 0,
+              nickname: player.nickname,
+              color: player.color,
+              aircraftId,
+              lastWorldPos: { ...parked.position },
+            };
+            this.entries.set(player.sessionId, entry);
+          } else {
+            entry.nickname = player.nickname;
+            if (entry.aircraftId !== aircraftId) {
+              entry.aircraftId = aircraftId;
+              entry.color = player.color;
+              entry.mesh.rebuild(buildRemoteDesign(aircraftId, player.color));
+            } else if (entry.color !== player.color) {
+              entry.color = player.color;
+              entry.mesh.setAccentColor(player.color);
+            }
+            entry.lastWorldPos = parked.position;
+          }
+
+          const localPos = floatingOrigin.toLocalPos(parked.position);
+          const zeroSurfaces = { aileron: 0, elevator: 0, rudder: 0, flaps: 0, propRpm: 0 };
+          entry.mesh.updateVisuals(
+            {
+              position: localPos,
+              quaternion: parked.quaternion,
+              linearVelocity: { x: 0, y: 0, z: 0 },
+              angularVelocity: { x: 0, y: 0, z: 0 },
+              throttle: 0,
+              surfaces: zeroSurfaces,
+            },
+            zeroSurfaces,
+            entry.propAngle,
+            0
+          );
+        }
+
+        seenIds.add(player.sessionId);
+        projectWorldPoint(parked.position, 2.8, {
+          sessionId: player.sessionId,
+          nickname: player.nickname,
+          color: player.color,
+          inAoi: withinRange,
+          kind: 'pilot',
+        });
+      }
+    }
+
+    // Update active AOI remote aircraft meshes (flying pilots)
     for (const [sessionId, entry] of this.entries.entries()) {
+      if (seenIds.has(sessionId)) continue;
       const sample = entry.interpolator.sample(nowMs);
       if (!sample) continue;
 
@@ -252,8 +342,21 @@ export class RemoteAircraftManager {
           nickname: player.nickname,
           color: player.color,
           inAoi: false,
+          kind: 'pilot',
         }
       );
+    }
+
+    // Project Zanbani Mothership Hub beacon marker while flying
+    if (mothershipPose && !hideMothershipMarker) {
+      const beaconWorld = mothershipLocalToWorld({ x: 0, y: 12, z: 25 }, mothershipPose);
+      projectWorldPoint(beaconWorld, 8, {
+        sessionId: ZANBANI_CONFIG.id,
+        nickname: 'ZANBANI HUB',
+        color: '#f87171',
+        inAoi: true,
+        kind: 'mothership',
+      });
     }
 
     return markers;

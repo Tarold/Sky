@@ -7,10 +7,12 @@ import {
   MAX_ALLOWED_SPEED_MS,
   NET_MESSAGES,
   ROOM_NAMES,
+  ZANBANI_CONFIG,
   computeJoinFriendSpawn,
   isWithinAoi,
   type AoiEnterPayload,
   type AoiLeavePayload,
+  type MothershipSlotAssignedPayload,
   type RadioMessage,
   type SpawnAtPayload,
 } from '@sky/shared';
@@ -335,5 +337,47 @@ describe('OpenWorldRoom live integration', () => {
     roomB.send(NET_MESSAGES.UPDATE_PROFILE, { aircraftId: jetId });
     await waitMs(200);
     expect(roomA.state.roster.get(roomB.sessionId)?.aircraftId).toBe(jetId);
+
+    // Mothership docking, worldTimeSec progression, unique slot assignment, undock & join_friend approach
+    const initialWorldTime = (roomA.state as unknown as { worldTimeSec: number }).worldTimeSec;
+    expect(typeof initialWorldTime).toBe('number');
+
+    let slotA: number | null = null;
+    let slotB: number | null = null;
+    roomA.onMessage(NET_MESSAGES.MOTHERSHIP_SLOT_ASSIGNED, (p: MothershipSlotAssignedPayload) => {
+      slotA = p.slot;
+    });
+    roomB.onMessage(NET_MESSAGES.MOTHERSHIP_SLOT_ASSIGNED, (p: MothershipSlotAssignedPayload) => {
+      slotB = p.slot;
+    });
+
+    await waitMs(260);
+    const laterWorldTime = (roomA.state as unknown as { worldTimeSec: number }).worldTimeSec;
+    expect(laterWorldTime).toBeGreaterThan(initialWorldTime);
+
+    roomA.send(NET_MESSAGES.MOTHERSHIP_DOCK, {});
+    await waitMs(180);
+    roomB.send(NET_MESSAGES.MOTHERSHIP_DOCK, {});
+    await waitMs(180);
+
+    expect(slotA).toBe(0);
+    expect(slotB).toBe(1);
+    expect(roomA.state.roster.get(roomA.sessionId)?.dockedSlot).toBe(0);
+    expect(roomA.state.roster.get(roomB.sessionId)?.dockedSlot).toBe(1);
+    expect(roomA.state.roster.get(roomA.sessionId)?.nearestIsland).toBe(ZANBANI_CONFIG.name);
+    expect(
+      messagesA.some((m) => m.channel === 'system' && m.text.includes('docked aboard Zanbani Hub'))
+    ).toBe(true);
+
+    // Undock B and join docked pilot A -> spawns on Zanbani approach!
+    roomB.send(NET_MESSAGES.MOTHERSHIP_UNDOCK);
+    await waitMs(180);
+    expect(roomA.state.roster.get(roomB.sessionId)?.dockedSlot).toBe(-1);
+
+    spawnForB = null;
+    roomB.send(NET_MESSAGES.JOIN_FRIEND, { targetId: roomA.sessionId });
+    await waitMs(200);
+    expect(spawnForB).not.toBeNull();
+    expect((spawnForB as unknown as SpawnAtPayload).reason).toBe('mothership_approach');
   });
 });

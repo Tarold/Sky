@@ -3,6 +3,7 @@ import {
   DEFAULT_AIRCRAFT_SPEC,
   GRAVITY,
   HUB_ISLAND,
+  sampleMothershipPose,
 } from '@sky/shared';
 import type {
   AircraftSpec,
@@ -10,6 +11,7 @@ import type {
   ControlSurfaceState,
   FlightTelemetry,
   PlayerTransformState,
+  Quat,
   RunwayDefinition,
   SpawnAtPayload,
   Vec3,
@@ -85,6 +87,9 @@ export class FlightPhysicsWorld {
   private fuselageCollider!: RAPIER.Collider;
   private wingCollider!: RAPIER.Collider;
   private readonly terrainBodies: RAPIER.RigidBody[] = [];
+  private readonly mothershipBody: RAPIER.RigidBody;
+  private readonly mothershipColliderHandles = new Set<number>();
+  private mothershipVelocity: Vec3 = { x: 0, y: 0, z: 0 };
   private simTime = 0;
   private propAngle = 0;
   private lastSurfaces: ControlSurfaceState = {
@@ -118,8 +123,44 @@ export class FlightPhysicsWorld {
     this.aircraftBody = this.world.createRigidBody(bodyDesc);
     this.buildAircraftColliders(spec);
 
+    // Kinematic position-based mothership hull & hollow rear hangar colliders
+    const initialMs = sampleMothershipPose(0);
+    this.mothershipVelocity = { ...initialMs.velocity };
+    const msBodyDesc = RAPIER.RigidBodyDesc.kinematicPositionBased()
+      .setTranslation(initialMs.position.x, initialMs.position.y, initialMs.position.z)
+      .setRotation(initialMs.quaternion);
+    this.mothershipBody = this.world.createRigidBody(msBodyDesc);
+    this.buildMothershipColliders();
+
     this.lastTelemetry = this.createInitialTelemetry();
     this.resetToRunway();
+  }
+
+  private buildMothershipColliders(): void {
+    const addBox = (
+      hx: number,
+      hy: number,
+      hz: number,
+      tx: number,
+      ty: number,
+      tz: number,
+      friction = 0.65
+    ) => {
+      const desc = RAPIER.ColliderDesc.cuboid(hx, hy, hz)
+        .setTranslation(tx, ty, tz)
+        .setFriction(friction)
+        .setRestitution(0.02);
+      const col = this.world.createCollider(desc, this.mothershipBody);
+      this.mothershipColliderHandles.add(col.handle);
+    };
+
+    // Solid forward fuselage hull (z = -72 .. +16)
+    addBox(17, 10, 44, 0, 0, -28, 0.35);
+    // Hollow rear hangar bay (interior x in [-13, +13], y in [-5.5, +5.5], z in [+16, +62])
+    addBox(18, 2.0, 24, 0, -7.5, 40, 0.78); // floor deck (top at y = -5.5)
+    addBox(18, 3.0, 23, 0, 8.5, 39, 0.35); // ceiling roof (bottom at y = +5.5)
+    addBox(3.5, 6.0, 23, -16.5, 0, 39, 0.35); // left wall (inner at x = -13)
+    addBox(3.5, 6.0, 23, 16.5, 0, 39, 0.35); // right wall (inner at x = +13)
   }
 
   private buildAircraftColliders(spec: AircraftSpec): void {
@@ -264,10 +305,97 @@ export class FlightPhysicsWorld {
       const bp = body.translation();
       body.setTranslation({ x: bp.x - dx, y: bp.y, z: bp.z - dz }, false);
     }
+    const mp = this.mothershipBody.translation();
+    this.mothershipBody.setTranslation({ x: mp.x - dx, y: mp.y, z: mp.z - dz }, false);
     this.world.propagateModifiedBodyPositionsToColliders();
   }
 
+  public updateMothershipBody(
+    localPos: Vec3,
+    quat: Quat,
+    worldVel: Vec3,
+    teleport = false
+  ): void {
+    this.mothershipVelocity = worldVel;
+    if (teleport) {
+      this.mothershipBody.setTranslation(localPos, false);
+      this.mothershipBody.setRotation(quat, false);
+      this.world.propagateModifiedBodyPositionsToColliders();
+    } else {
+      this.mothershipBody.setNextKinematicTranslation(localPos);
+      this.mothershipBody.setNextKinematicRotation(quat);
+    }
+  }
+
+  public setDockControlActive(active: boolean): void {
+    this.aircraftBody.setEnabled(!active);
+  }
+
+  public syncExternalTransform(
+    localPos: Vec3,
+    quat: Quat,
+    worldVel: Vec3,
+    originOffset: OriginOffset,
+    throttle: number,
+    isGrounded: boolean,
+    propRpm: number,
+    dt: number
+  ): void {
+    this.aircraftBody.setTranslation(localPos, false);
+    this.aircraftBody.setRotation(quat, false);
+    this.aircraftBody.setLinvel(worldVel, false);
+    this.aircraftBody.setAngvel({ x: 0, y: 0, z: 0 }, false);
+    this.world.propagateModifiedBodyPositionsToColliders();
+
+    this.propAngle += (propRpm / 60) * Math.PI * 2 * dt;
+    this.lastSurfaces = {
+      aileron: 0,
+      elevator: 0,
+      rudder: 0,
+      flaps: 0,
+      propRpm,
+    };
+    this.isGrounded = isGrounded;
+    this.isCrashed = false;
+    this.isOnWater = false;
+
+    const euler = computeEulerFromQuat(quat);
+    const speed = Math.hypot(worldVel.x, worldVel.y, worldVel.z);
+    const horizSpeed = Math.hypot(worldVel.x, worldVel.z);
+    const worldPos: Vec3 = {
+      x: localPos.x + originOffset.x,
+      y: localPos.y + originOffset.y,
+      z: localPos.z + originOffset.z,
+    };
+
+    this.lastTelemetry = {
+      ...this.lastTelemetry,
+      airspeedMs: speed,
+      groundSpeedMs: horizSpeed,
+      altitudeMsl: worldPos.y,
+      altitudeAgl: isGrounded ? 0 : Math.max(0, worldPos.y),
+      verticalSpeedMs: worldVel.y,
+      headingDeg: euler.headingDeg,
+      pitchDeg: euler.pitchDeg,
+      rollDeg: euler.rollDeg,
+      aoaDeg: 0,
+      sideslipDeg: 0,
+      throttle,
+      flaps: 0,
+      brakes: isGrounded ? 1 : 0,
+      gLoad: 1,
+      isGrounded,
+      isStalling: false,
+      isOverspeed: false,
+      isCrashed: false,
+      isOnWater: false,
+      fbwEnabled: this.fbw.enabled,
+      worldPos,
+    };
+  }
+
   public resetToRunway(originOffset: OriginOffset = { x: 0, y: 0, z: 0 }): void {
+    this.aircraftBody.setEnabled(true);
     const rw = HUB_ISLAND.runway!;
     // Spawn near the south end of Hub runway facing north (-Z)
     const startWorldZ = rw.center.z + rw.length * 0.40;
@@ -296,6 +424,7 @@ export class FlightPhysicsWorld {
   }
 
   public resetToAirStart(originOffset: OriginOffset = { x: 0, y: 0, z: 0 }): void {
+    this.aircraftBody.setEnabled(true);
     // Airborne south of Hub Island flying north at cruise speed (62 m/s)
     this.aircraftBody.setTranslation(
       {
@@ -319,6 +448,7 @@ export class FlightPhysicsWorld {
   }
 
   public spawnAt(payload: SpawnAtPayload, originOffset: OriginOffset = { x: 0, y: 0, z: 0 }): void {
+    this.aircraftBody.setEnabled(true);
     this.aircraftBody.setTranslation(
       {
         x: payload.position.x - originOffset.x,
@@ -482,11 +612,21 @@ export class FlightPhysicsWorld {
         gearContacts++;
         const compression = clamp(maxLen - hit.timeOfImpact, 0, gear.restLength + 0.35);
 
-        // Velocity at wheel contact point: v + w x r
+        // Velocity at wheel contact point: v + w x r (relative to moving deck if on mothership)
+        const isMothershipHit = this.mothershipColliderHandles.has(hit.collider.handle);
         const vPoint: Vec3 = {
-          x: linVel.x + (angVel.y * attachOffset.z - angVel.z * attachOffset.y),
-          y: linVel.y + (angVel.z * attachOffset.x - angVel.x * attachOffset.z),
-          z: linVel.z + (angVel.x * attachOffset.y - angVel.y * attachOffset.x),
+          x:
+            linVel.x +
+            (angVel.y * attachOffset.z - angVel.z * attachOffset.y) -
+            (isMothershipHit ? this.mothershipVelocity.x : 0),
+          y:
+            linVel.y +
+            (angVel.z * attachOffset.x - angVel.x * attachOffset.z) -
+            (isMothershipHit ? this.mothershipVelocity.y : 0),
+          z:
+            linVel.z +
+            (angVel.x * attachOffset.y - angVel.y * attachOffset.x) -
+            (isMothershipHit ? this.mothershipVelocity.z : 0),
         };
         const compVel = -(vPoint.x * localUp.x + vPoint.y * localUp.y + vPoint.z * localUp.z);
         const springForce = clamp(

@@ -17,8 +17,13 @@ export class FlightCamera {
 
   private readonly currentPos = new THREE.Vector3(0, 20, 200);
   private readonly currentLook = new THREE.Vector3(0, 12, 180);
+  private readonly currentOffset = new THREE.Vector3(0, 3.6, 13.5);
+  private readonly currentLookOffset = new THREE.Vector3(0, 0.8, -9);
   private readonly currentUp = new THREE.Vector3(0, 1, 0);
+  private readonly hangarLocalPos = new THREE.Vector3();
+  private readonly hangarLocalLook = new THREE.Vector3();
   private initialized = false;
+  private hangarInitialized = false;
 
   private orbitYaw = 0;
   private orbitPitch = 0.22;
@@ -83,7 +88,18 @@ export class FlightCamera {
 
   public snapToTarget(targetPos: THREE.Vector3, targetQuat: THREE.Quaternion): void {
     this.initialized = false;
+    this.hangarInitialized = false;
     this.update(targetPos, targetQuat, 0, 1);
+  }
+
+  public snapHangarView(
+    aircraftLocalPos: THREE.Vector3,
+    mothershipLocalPos: THREE.Vector3,
+    mothershipQuat: THREE.Quaternion
+  ): void {
+    this.initialized = false;
+    this.hangarInitialized = false;
+    this.updateHangarView(aircraftLocalPos, mothershipLocalPos, mothershipQuat, 1);
   }
 
   public cycleMode(): CameraMode {
@@ -99,6 +115,7 @@ export class FlightCamera {
     airspeedMs: number,
     dt: number
   ): void {
+    this.hangarInitialized = false;
     const fwd = new THREE.Vector3(0, 0, -1).applyQuaternion(targetQuat);
     const up = new THREE.Vector3(0, 1, 0).applyQuaternion(targetQuat);
 
@@ -143,24 +160,27 @@ export class FlightCamera {
       new THREE.Vector3(0, 0, -1),
       horizonFwd
     );
-    const desiredPos = targetPos.clone().add(rotatedOffset.applyQuaternion(camQuat));
-    desiredPos.y = Math.max(2.2, desiredPos.y);
-
-    const desiredLook = targetPos.clone().addScaledVector(fwd, 9).add(new THREE.Vector3(0, 0.8, 0));
+    const desiredOffset = rotatedOffset.applyQuaternion(camQuat);
+    const desiredLookOffset = fwd.clone().multiplyScalar(9).add(new THREE.Vector3(0, 0.8, 0));
     const desiredUp = new THREE.Vector3(0, 1, 0).lerp(up, 0.25).normalize();
 
+    // Smooth relative offsets (not world positions) to eliminate velocity-dependent dt jitter
     if (!this.initialized) {
-      this.currentPos.copy(desiredPos);
-      this.currentLook.copy(desiredLook);
+      this.currentOffset.copy(desiredOffset);
+      this.currentLookOffset.copy(desiredLookOffset);
       this.currentUp.copy(desiredUp);
       this.initialized = true;
     } else {
       const posAlpha = 1 - Math.exp(-dt * 8.5);
       const lookAlpha = 1 - Math.exp(-dt * 12.0);
-      this.currentPos.lerp(desiredPos, posAlpha);
-      this.currentLook.lerp(desiredLook, lookAlpha);
+      this.currentOffset.lerp(desiredOffset, posAlpha);
+      this.currentLookOffset.lerp(desiredLookOffset, lookAlpha);
       this.currentUp.lerp(desiredUp, posAlpha * 0.7).normalize();
     }
+
+    this.currentPos.copy(targetPos).add(this.currentOffset);
+    this.currentPos.y = Math.max(2.2, this.currentPos.y);
+    this.currentLook.copy(targetPos).add(this.currentLookOffset);
 
     this.camera.position.copy(this.currentPos);
     this.camera.up.copy(this.currentUp);
@@ -168,6 +188,87 @@ export class FlightCamera {
 
     const targetFov = 58 + clamp(airspeedMs / 95, 0, 1) * 14;
     this.camera.fov += (targetFov - this.camera.fov) * clamp(dt * 5, 0, 1);
+    this.camera.updateProjectionMatrix();
+  }
+
+  /**
+   * Smooth interior hangar orbit camera locked inside The Zanbani's hollow rear bay.
+   * Smoothes and clamps strictly in mothership-local space so motion is rock-steady.
+   */
+  public updateHangarView(
+    aircraftLocalPos: THREE.Vector3,
+    mothershipLocalPos: THREE.Vector3,
+    mothershipQuat: THREE.Quaternion,
+    dt: number
+  ): void {
+    const invShipQuat = mothershipQuat.clone().invert();
+    const shipSpaceAircraft = aircraftLocalPos
+      .clone()
+      .sub(mothershipLocalPos)
+      .applyQuaternion(invShipQuat);
+
+    // Default angle looks diagonally across the parked aircraft toward the open rear bay (+Z)
+    const yaw = this.orbitYaw + 0.42;
+    const pitch = clamp(this.orbitPitch, -0.08, 0.52);
+    const dist = clamp(9.5 * this.chaseScale, 7.5, 13.5);
+
+    const desiredShipCam = new THREE.Vector3(
+      shipSpaceAircraft.x + Math.sin(yaw) * Math.cos(pitch) * dist,
+      shipSpaceAircraft.y + 1.8 + Math.sin(pitch) * dist * 0.65,
+      shipSpaceAircraft.z + Math.cos(yaw) * Math.cos(pitch) * dist
+    );
+
+    // Clamp strictly inside the hollow hangar interior (x: ±13, y: -5.5..+5.5, z: 16..62)
+    desiredShipCam.x = clamp(desiredShipCam.x, -11.2, 11.2);
+    desiredShipCam.y = clamp(desiredShipCam.y, -4.0, 4.2);
+    desiredShipCam.z = clamp(desiredShipCam.z, 18.0, 60.0);
+
+    const desiredShipLook = shipSpaceAircraft.clone().add(new THREE.Vector3(0, 0.6, 0));
+
+    if (!this.hangarInitialized) {
+      if (this.initialized) {
+        // Blend smoothly from the incoming chase camera position in ship-local space
+        this.hangarLocalPos
+          .copy(this.camera.position)
+          .sub(mothershipLocalPos)
+          .applyQuaternion(invShipQuat);
+        this.hangarLocalPos.x = clamp(this.hangarLocalPos.x, -11.2, 11.2);
+        this.hangarLocalPos.y = clamp(this.hangarLocalPos.y, -4.0, 4.2);
+        this.hangarLocalPos.z = clamp(this.hangarLocalPos.z, 18.0, 74.0);
+        this.hangarLocalLook.copy(desiredShipLook);
+      } else {
+        this.hangarLocalPos.copy(desiredShipCam);
+        this.hangarLocalLook.copy(desiredShipLook);
+      }
+      this.hangarInitialized = true;
+      this.initialized = true;
+    } else {
+      const posAlpha = 1 - Math.exp(-dt * 8.0);
+      const lookAlpha = 1 - Math.exp(-dt * 10.0);
+      this.hangarLocalPos.lerp(desiredShipCam, posAlpha);
+      this.hangarLocalLook.lerp(desiredShipLook, lookAlpha);
+    }
+
+    this.currentPos
+      .copy(this.hangarLocalPos)
+      .applyQuaternion(mothershipQuat)
+      .add(mothershipLocalPos);
+    this.currentLook
+      .copy(this.hangarLocalLook)
+      .applyQuaternion(mothershipQuat)
+      .add(mothershipLocalPos);
+    this.currentUp.set(0, 1, 0);
+
+    // Keep chase offsets synchronized so launching blends cleanly back into flight camera
+    this.currentOffset.copy(this.currentPos).sub(aircraftLocalPos);
+    this.currentLookOffset.copy(this.currentLook).sub(aircraftLocalPos);
+
+    this.camera.position.copy(this.currentPos);
+    this.camera.up.copy(this.currentUp);
+    this.camera.lookAt(this.currentLook);
+
+    const targetFov = 62;
+    this.camera.fov += (targetFov - this.camera.fov) * clamp(dt * 6, 0, 1);
     this.camera.updateProjectionMatrix();
   }
 

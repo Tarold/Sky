@@ -1,11 +1,13 @@
 import { useFlightStore } from '../store/flightStore';
 import { useMultiplayerStore } from '../store/multiplayerStore';
+import { useMothershipStore } from '../store/mothershipStore';
 import { ArtificialHorizon } from './ArtificialHorizon';
 import { CompassBar } from './CompassBar';
 import { MiniRadar } from './MiniRadar';
 import { FriendMarkersOverlay } from './FriendMarkersOverlay';
 import { RadioChat } from './RadioChat';
 import { PauseMenu } from './PauseMenu';
+import { MothershipHubOverlay } from './MothershipHubOverlay';
 
 export function HudOverlay() {
   const telemetry = useFlightStore((s) => s.telemetry);
@@ -22,6 +24,12 @@ export function HudOverlay() {
   const toast = useMultiplayerStore((s) => s.toast);
   const remotePlayers = Object.values(remotePlayersMap);
   const onlineCount = remotePlayers.length + 1;
+
+  const dockPhase = useMothershipStore((s) => s.dockPhase);
+  const mothershipPos = useMothershipStore((s) => s.mothershipWorldPos);
+  const mothershipHeadingDeg = useMothershipStore((s) => s.mothershipHeadingDeg);
+  const approach = useMothershipStore((s) => s.approach);
+  const mothershipActions = useMothershipStore((s) => s.actions);
 
   const kts = telemetry.airspeedMs * 1.94384;
   const altM = telemetry.altitudeMsl;
@@ -44,7 +52,8 @@ export function HudOverlay() {
 
   return (
     <>
-      {hudMode === 'full' && <FriendMarkersOverlay />}
+      {hudMode === 'full' && dockPhase === 'flying' && <FriendMarkersOverlay />}
+      <MothershipHubOverlay />
 
       <div className="pointer-events-none fixed inset-0 flex flex-col justify-between px-5 py-4 text-white">
         {/* Top Bar: centered compass + compact right menu */}
@@ -53,7 +62,11 @@ export function HudOverlay() {
 
           <div>
             {hudMode !== 'off' && (
-              <CompassBar headingDeg={telemetry.headingDeg} worldPos={telemetry.worldPos} />
+              <CompassBar
+                headingDeg={telemetry.headingDeg}
+                worldPos={telemetry.worldPos}
+                mothershipPos={mothershipPos}
+              />
             )}
           </div>
 
@@ -114,9 +127,40 @@ export function HudOverlay() {
                 >
                   Air Start (T)
                 </button>
+                <button
+                  type="button"
+                  onClick={mothershipActions.spawnAtMothershipHub}
+                  className="cursor-pointer rounded border border-red-400/60 bg-red-500/85 px-4 py-1.5 text-[11px] font-semibold text-white transition hover:bg-red-400"
+                >
+                  Zanbani Hub
+                </button>
               </div>
             </div>
           )}
+          {hudMode !== 'off' &&
+            dockPhase === 'flying' &&
+            approach.active &&
+            !telemetry.isCrashed && (
+              <div
+                className={`hud-text-shadow flex flex-col items-center gap-0.5 rounded border px-4 py-1.5 font-mono backdrop-blur-[2px] ${
+                  approach.aligned && !approach.tooFast
+                    ? 'border-emerald-400/60 bg-emerald-950/45 text-emerald-200'
+                    : 'border-amber-400/60 bg-amber-950/45 text-amber-200'
+                }`}
+              >
+                <div className="text-[11px] font-bold tracking-widest">
+                  {approach.tooFast
+                    ? 'ZANBANI BAY — REDUCE SPEED'
+                    : !approach.aligned
+                    ? 'ZANBANI BAY — ALIGN REAR'
+                    : 'ZANBANI BAY — CLEAR TO ENTER'}
+                </div>
+                <div className="text-[10px] tabular-nums opacity-90">
+                  DIST {Math.round(approach.distanceM)}M · CLOSING{' '}
+                  {Math.round(approach.closingSpeedMs * 1.94384)} KTS
+                </div>
+              </div>
+            )}
           {hudMode !== 'off' && !telemetry.isCrashed && telemetry.isStalling && (
             <div className="hud-text-shadow animate-pulse font-mono text-xs font-bold tracking-widest text-rose-400">
               STALL — LOWER NOSE
@@ -140,7 +184,7 @@ export function HudOverlay() {
           <div className="flex flex-col items-start">
             {hudMode !== 'off' && <RadioChat />}
 
-            {hudMode !== 'off' && (
+            {hudMode !== 'off' && dockPhase !== 'docked' && (
               <div className="hud-text-shadow flex items-end gap-4 font-mono">
                 {/* SPD (KTS only) */}
                 <div>
@@ -215,7 +259,7 @@ export function HudOverlay() {
 
           {/* Center: Artificial Horizon */}
           <div>
-            {hudMode === 'full' && (
+            {hudMode === 'full' && dockPhase !== 'docked' && (
               <ArtificialHorizon
                 pitchDeg={telemetry.pitchDeg}
                 rollDeg={telemetry.rollDeg}
@@ -226,11 +270,13 @@ export function HudOverlay() {
 
           {/* Right: Mini Radar */}
           <div>
-            {hudMode === 'full' && (
+            {hudMode === 'full' && dockPhase !== 'docked' && (
               <MiniRadar
                 headingDeg={telemetry.headingDeg}
                 worldPos={telemetry.worldPos}
                 remotePlayers={remotePlayers}
+                mothershipPos={mothershipPos}
+                mothershipHeadingDeg={mothershipHeadingDeg}
               />
             )}
           </div>

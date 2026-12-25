@@ -9,6 +9,7 @@ export interface ProjectedFriendMarker {
   onScreen: boolean;
   inAoi: boolean;
   angleRad: number;
+  kind?: 'pilot' | 'mothership';
 }
 
 type MarkerListener = (markers: ProjectedFriendMarker[]) => void;

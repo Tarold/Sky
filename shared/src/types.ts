@@ -274,6 +274,7 @@ export interface RemotePlayerInfo {
   nickname: string;
   color: string;
   aircraftId: string;
+  dockedSlot: number;
   isGrounded: boolean;
   isCrashed: boolean;
   nearestIsland: string;
@@ -296,8 +297,16 @@ export interface SpawnAtPayload {
   quaternion: Quat;
   linearVelocity: Vec3;
   throttle: number;
-  reason: 'join_friend' | 'hub_runway' | 'air_start';
+  reason: 'join_friend' | 'hub_runway' | 'air_start' | 'mothership_approach' | 'mothership_launch';
   targetNickname?: string;
+}
+
+export interface MothershipDockPayload {
+  preferredSlot?: number;
+}
+
+export interface MothershipSlotAssignedPayload {
+  slot: number;
 }
 
 export type MultiplayerStatus = 'disconnected' | 'connecting' | 'connected' | 'offline';

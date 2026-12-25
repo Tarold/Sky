@@ -7,11 +7,19 @@ import {
   CHAT_RATE_LIMIT_MS,
   NET_MESSAGES,
   SERVER_PATCH_RATE_MS,
+  ZANBANI_CONFIG,
+  aircraftDesignToSpec,
+  computeGearRestHeight,
+  computeHangarSlotWorldTransform,
   computeHubSpawnSlot,
   computeJoinFriendSpawn,
+  computeMothershipApproachSpawn,
   findNearestIslandName,
+  getAircraftById,
   isWithinAoi,
+  sampleMothershipPose,
   type AoiEnterPayload,
+  type MothershipDockPayload,
   type RadioMessage,
 } from '@sky/shared';
 import {
@@ -44,12 +52,41 @@ export class OpenWorldRoom extends Room<OpenWorldState> {
   private readonly lastChatTime = new Map<string, number>();
   private readonly clientAoi = new Map<string, Set<string>>();
   private readonly recentMessages: RadioMessage[] = [];
+  private readonly roomStartMs = Date.now();
   private joinCounter = 0;
+
+  private getWorldTimeSec(): number {
+    return (Date.now() - this.roomStartMs) / 1000;
+  }
+
+  private pickFreeHangarSlot(requesterId: string, preferredSlot?: number): number {
+    const occupied = new Set<number>();
+    for (const [id, r] of this.state.roster.entries()) {
+      if (id === requesterId) continue;
+      if (r.dockedSlot >= 0) occupied.add(r.dockedSlot);
+    }
+    if (
+      typeof preferredSlot === 'number' &&
+      Number.isInteger(preferredSlot) &&
+      preferredSlot >= 0 &&
+      preferredSlot < ZANBANI_CONFIG.slotCount &&
+      !occupied.has(preferredSlot)
+    ) {
+      return preferredSlot;
+    }
+    for (let i = 0; i < ZANBANI_CONFIG.slotCount; i++) {
+      if (!occupied.has(i)) return i;
+    }
+    return this.joinCounter % ZANBANI_CONFIG.slotCount;
+  }
 
   public onCreate(): void {
     this.setState(new OpenWorldState());
     this.setPatchRate(SERVER_PATCH_RATE_MS);
-    this.clock.setInterval(() => this.syncAoiForAll(), AOI_SYNC_INTERVAL_MS);
+    this.clock.setInterval(() => {
+      this.state.worldTimeSec = this.getWorldTimeSec();
+      this.syncAoiForAll();
+    }, AOI_SYNC_INTERVAL_MS);
 
     this.onMessage(NET_MESSAGES.STATE_UPDATE, (client, payload: unknown) => {
       const aircraft = this.state.aircraft.get(client.sessionId);
@@ -110,12 +147,87 @@ export class OpenWorldRoom extends Room<OpenWorldState> {
       if (movedCoarse >= COARSE_UPDATE_THRESHOLD_M || result.usedTeleport) {
         roster.coarseX = Math.round(d.x);
         roster.coarseZ = Math.round(d.z);
-        roster.nearestIsland = findNearestIslandName({ x: d.x, y: d.y, z: d.z });
+        roster.nearestIsland =
+          roster.dockedSlot >= 0
+            ? ZANBANI_CONFIG.name
+            : findNearestIslandName({ x: d.x, y: d.y, z: d.z });
       }
     });
 
     this.onMessage(NET_MESSAGES.NOTIFY_RESET, (client) => {
+      const roster = this.state.roster.get(client.sessionId);
+      if (roster) {
+        roster.dockedSlot = -1;
+      }
       this.teleportAllowance.set(client.sessionId, Date.now() + TELEPORT_ALLOWANCE_MS);
+    });
+
+    this.onMessage(
+      NET_MESSAGES.MOTHERSHIP_DOCK,
+      (client, payload?: MothershipDockPayload) => {
+        const aircraft = this.state.aircraft.get(client.sessionId);
+        const roster = this.state.roster.get(client.sessionId);
+        if (!aircraft || !roster) return;
+
+        const nowMs = Date.now();
+        const worldTimeSec = this.getWorldTimeSec();
+        this.state.worldTimeSec = worldTimeSec;
+
+        const wasAlreadyDocked = roster.dockedSlot >= 0;
+        const slot = this.pickFreeHangarSlot(client.sessionId, payload?.preferredSlot);
+        const pose = sampleMothershipPose(worldTimeSec);
+        const gearRestHeight = computeGearRestHeight(
+          aircraftDesignToSpec(getAircraftById(roster.aircraftId))
+        );
+        const parked = computeHangarSlotWorldTransform(slot, pose, gearRestHeight);
+
+        roster.dockedSlot = slot;
+        roster.isGrounded = true;
+        roster.isCrashed = false;
+        roster.nearestIsland = ZANBANI_CONFIG.name;
+        roster.coarseX = Math.round(parked.position.x);
+        roster.coarseZ = Math.round(parked.position.z);
+
+        aircraft.x = parked.position.x;
+        aircraft.y = parked.position.y;
+        aircraft.z = parked.position.z;
+        aircraft.qx = parked.quaternion.x;
+        aircraft.qy = parked.quaternion.y;
+        aircraft.qz = parked.quaternion.z;
+        aircraft.qw = parked.quaternion.w;
+        aircraft.vx = parked.linearVelocity.x;
+        aircraft.vy = parked.linearVelocity.y;
+        aircraft.vz = parked.linearVelocity.z;
+        aircraft.avx = 0;
+        aircraft.avy = 0;
+        aircraft.avz = 0;
+        aircraft.throttle = 0;
+        aircraft.isGrounded = true;
+        aircraft.isCrashed = false;
+        aircraft.serverTime = nowMs;
+
+        this.teleportAllowance.set(client.sessionId, nowMs + TELEPORT_ALLOWANCE_MS);
+        client.send(NET_MESSAGES.MOTHERSHIP_SLOT_ASSIGNED, { slot });
+        this.syncAoiForAll();
+
+        if (!wasAlreadyDocked) {
+          this.broadcastSystemMessage(
+            `${roster.nickname} docked aboard ${ZANBANI_CONFIG.name} (Bay ${slot + 1})`
+          );
+        }
+      }
+    );
+
+    this.onMessage(NET_MESSAGES.MOTHERSHIP_UNDOCK, (client) => {
+      const roster = this.state.roster.get(client.sessionId);
+      if (!roster) return;
+      if (roster.dockedSlot >= 0) {
+        roster.dockedSlot = -1;
+        this.teleportAllowance.set(client.sessionId, Date.now() + TELEPORT_ALLOWANCE_MS);
+        this.broadcastSystemMessage(
+          `${roster.nickname} launched from ${ZANBANI_CONFIG.name}`
+        );
+      }
     });
 
     this.onMessage(NET_MESSAGES.JOIN_FRIEND, (client, payload: { targetId?: string }) => {
@@ -128,20 +240,26 @@ export class OpenWorldRoom extends Room<OpenWorldState> {
       const requesterRoster = this.state.roster.get(client.sessionId);
       if (!targetAircraft || !targetRoster || !requesterAircraft || !requesterRoster) return;
 
-      const spawn = computeJoinFriendSpawn(
-        { x: targetAircraft.x, y: targetAircraft.y, z: targetAircraft.z },
-        {
-          x: targetAircraft.qx,
-          y: targetAircraft.qy,
-          z: targetAircraft.qz,
-          w: targetAircraft.qw,
-        },
-        { x: targetAircraft.vx, y: targetAircraft.vy, z: targetAircraft.vz },
-        targetAircraft.isGrounded,
-        targetRoster.nickname
-      );
-
       const nowMs = Date.now();
+      const targetIsDocked = targetRoster.dockedSlot >= 0;
+      const spawn = targetIsDocked
+        ? computeMothershipApproachSpawn(
+            sampleMothershipPose(this.getWorldTimeSec()),
+            targetRoster.nickname
+          )
+        : computeJoinFriendSpawn(
+            { x: targetAircraft.x, y: targetAircraft.y, z: targetAircraft.z },
+            {
+              x: targetAircraft.qx,
+              y: targetAircraft.qy,
+              z: targetAircraft.qz,
+              w: targetAircraft.qw,
+            },
+            { x: targetAircraft.vx, y: targetAircraft.vy, z: targetAircraft.vz },
+            targetAircraft.isGrounded,
+            targetRoster.nickname
+          );
+
       requesterAircraft.x = spawn.position.x;
       requesterAircraft.y = spawn.position.y;
       requesterAircraft.z = spawn.position.z;
@@ -160,18 +278,23 @@ export class OpenWorldRoom extends Room<OpenWorldState> {
       requesterAircraft.isCrashed = false;
       requesterAircraft.serverTime = nowMs;
 
+      requesterRoster.dockedSlot = -1;
       requesterRoster.isGrounded = false;
       requesterRoster.isCrashed = false;
       requesterRoster.coarseX = Math.round(spawn.position.x);
       requesterRoster.coarseZ = Math.round(spawn.position.z);
-      requesterRoster.nearestIsland = findNearestIslandName(spawn.position);
+      requesterRoster.nearestIsland = targetIsDocked
+        ? ZANBANI_CONFIG.name
+        : findNearestIslandName(spawn.position);
 
       this.teleportAllowance.set(client.sessionId, nowMs + TELEPORT_ALLOWANCE_MS);
       client.send(NET_MESSAGES.SPAWN_AT, spawn);
       this.syncAoiForAll();
 
       this.broadcastSystemMessage(
-        `${requesterRoster.nickname} joined ${targetRoster.nickname} in formation`
+        targetIsDocked
+          ? `${requesterRoster.nickname} is approaching ${ZANBANI_CONFIG.name} to join ${targetRoster.nickname}`
+          : `${requesterRoster.nickname} joined ${targetRoster.nickname} in formation`
       );
     });
 
@@ -223,12 +346,14 @@ export class OpenWorldRoom extends Room<OpenWorldState> {
     const nickname = sanitizeNickname(options?.nickname, client.sessionId);
     const color = sanitizeColor(options?.color, slotIndex);
     const nowMs = Date.now();
+    this.state.worldTimeSec = this.getWorldTimeSec();
 
     const roster = new PilotRosterSchema();
     roster.sessionId = client.sessionId;
     roster.nickname = nickname;
     roster.color = color;
     roster.aircraftId = sanitizeAircraftId(options?.aircraftId);
+    roster.dockedSlot = -1;
     roster.isGrounded = true;
     roster.isCrashed = false;
     roster.nearestIsland = findNearestIslandName(slot.position);

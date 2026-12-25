@@ -4,6 +4,7 @@ import type { Vec3 } from '@sky/shared';
 interface CompassBarProps {
   headingDeg: number;
   worldPos: Vec3;
+  mothershipPos?: Vec3;
 }
 
 const CARDINALS: Record<number, string> = {
@@ -24,7 +25,7 @@ function wrapDeltaDeg(targetDeg: number, headingDeg: number): number {
   return d;
 }
 
-export function CompassBar({ headingDeg, worldPos }: CompassBarProps) {
+export function CompassBar({ headingDeg, worldPos, mothershipPos }: CompassBarProps) {
   const width = 340;
   const pxPerDeg = 3.0;
   const halfSpanDeg = width / (2 * pxPerDeg);
@@ -99,6 +100,25 @@ export function CompassBar({ headingDeg, worldPos }: CompassBarProps) {
             />
           );
         })}
+
+        {/* Zanbani Mothership Hub bearing marker */}
+        {mothershipPos && (() => {
+          const dx = mothershipPos.x - worldPos.x;
+          const dz = mothershipPos.z - worldPos.z;
+          const dist = Math.hypot(dx, dz);
+          if (dist < 40) return null;
+          const bearing = ((Math.atan2(dx, -dz) * 180) / Math.PI + 360) % 360;
+          const delta = wrapDeltaDeg(bearing, headingDeg);
+          if (Math.abs(delta) > halfSpanDeg - 6) return null;
+          const x = width / 2 + delta * pxPerDeg;
+          return (
+            <div
+              className="absolute bottom-0.5 h-2 w-2 -translate-x-1/2 rotate-45 border border-amber-200 bg-red-500"
+              style={{ left: x }}
+              title="Zanbani Hub"
+            />
+          );
+        })()}
       </div>
 
       <div className="hud-text-shadow -mt-0.5 font-mono text-[11px] font-semibold tracking-widest text-amber-300 tabular-nums">

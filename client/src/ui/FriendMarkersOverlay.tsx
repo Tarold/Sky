@@ -32,7 +32,20 @@ export function FriendMarkersOverlay() {
               transform: `translate3d(${m.screenX}px, ${m.screenY}px, 0) translate(-50%, -100%)`,
             }}
           >
-            {m.onScreen ? (
+            {m.kind === 'mothership' ? (
+              <div className="flex flex-col items-center">
+                <div className="hud-text-shadow flex items-center gap-1.5 whitespace-nowrap rounded border border-amber-300/60 bg-red-950/60 px-2 py-0.5 font-mono text-[10px] text-amber-100">
+                  <span className="font-bold tracking-wider text-red-300">
+                    {m.nickname}
+                  </span>
+                  <span className="tabular-nums text-white/90">
+                    {formatDistance(m.distanceM)}
+                    {altText}
+                  </span>
+                </div>
+                <div className="hud-svg-shadow mt-0.5 h-2.5 w-2.5 rotate-45 border border-amber-200 bg-red-500" />
+              </div>
+            ) : m.onScreen ? (
               <div className="flex flex-col items-center">
                 <div className="hud-text-shadow flex items-center gap-1.5 whitespace-nowrap font-mono text-[10px] text-white">
                   <span className="font-semibold" style={{ color: m.color }}>

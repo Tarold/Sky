@@ -21,6 +21,7 @@ interface ServerRosterItem {
   nickname: string;
   color: string;
   aircraftId: string;
+  dockedSlot: number;
   isGrounded: boolean;
   isCrashed: boolean;
   nearestIsland: string;
@@ -64,8 +65,14 @@ interface ServerMap<T> {
 }
 
 interface OpenWorldRoomState {
+  worldTimeSec: number;
   roster: ServerMap<ServerRosterItem>;
   aircraft: ServerMap<ServerAircraftItem>;
+}
+
+export interface MultiplayerClientCallbacks {
+  onWorldTimeSync?: (worldTimeSec: number) => void;
+  onMothershipSlotAssigned?: (slot: number) => void;
 }
 
 const SEND_INTERVAL_SEC = 1 / NET_SEND_RATE_HZ;
@@ -81,6 +88,7 @@ function resolveServerUrl(): string {
 export class MultiplayerClient {
   private readonly remoteAircraft: RemoteAircraftManager;
   private readonly onSpawnAt: (payload: SpawnAtPayload) => void;
+  private readonly callbacks: MultiplayerClientCallbacks;
   private readonly serverUrl: string;
   private readonly inAoi = new Set<string>();
 
@@ -89,15 +97,18 @@ export class MultiplayerClient {
   private connecting = false;
   private sendTimer = 0;
   private seq = 0;
+  private lastSyncedWorldTimeSec: number | null = null;
   private reconnectAttempt = 0;
   private reconnectTimer: number | null = null;
 
   constructor(
     remoteAircraft: RemoteAircraftManager,
-    onSpawnAt: (payload: SpawnAtPayload) => void
+    onSpawnAt: (payload: SpawnAtPayload) => void,
+    callbacks: MultiplayerClientCallbacks = {}
   ) {
     this.remoteAircraft = remoteAircraft;
     this.onSpawnAt = onSpawnAt;
+    this.callbacks = callbacks;
     this.serverUrl = resolveServerUrl();
   }
 
@@ -157,6 +168,17 @@ export class MultiplayerClient {
   }
 
   private bindRoom(room: Room<OpenWorldRoomState>): void {
+    this.lastSyncedWorldTimeSec = null;
+    room.onStateChange((state) => {
+      if (
+        typeof state.worldTimeSec === 'number' &&
+        state.worldTimeSec !== this.lastSyncedWorldTimeSec
+      ) {
+        this.lastSyncedWorldTimeSec = state.worldTimeSec;
+        this.callbacks.onWorldTimeSync?.(state.worldTimeSec);
+      }
+    });
+
     room.onMessage(NET_MESSAGES.CHAT_MESSAGE, (msg: RadioMessage) => {
       useMultiplayerStore.getState().addMessage(msg);
     });
@@ -164,6 +186,15 @@ export class MultiplayerClient {
     room.onMessage(NET_MESSAGES.SPAWN_AT, (payload: SpawnAtPayload) => {
       this.onSpawnAt(payload);
     });
+
+    room.onMessage(
+      NET_MESSAGES.MOTHERSHIP_SLOT_ASSIGNED,
+      (payload: { slot?: number }) => {
+        if (typeof payload?.slot === 'number') {
+          this.callbacks.onMothershipSlotAssigned?.(payload.slot);
+        }
+      }
+    );
 
     room.onMessage(NET_MESSAGES.AOI_ENTER, (payload: AoiEnterPayload) => {
       if (payload.sessionId === room.sessionId) return;
@@ -228,6 +259,7 @@ export class MultiplayerClient {
         nickname: item.nickname,
         color: item.color,
         aircraftId: item.aircraftId || DEFAULT_AIRCRAFT_DESIGN.id,
+        dockedSlot: typeof item.dockedSlot === 'number' ? item.dockedSlot : -1,
         isGrounded: item.isGrounded,
         isCrashed: item.isCrashed,
         nearestIsland: item.nearestIsland,
@@ -311,6 +343,7 @@ export class MultiplayerClient {
     room.onLeave(() => {
       if (this.disposed) return;
       this.room = null;
+      this.lastSyncedWorldTimeSec = null;
       this.inAoi.clear();
       this.remoteAircraft.clearAll();
       const s = useMultiplayerStore.getState();
@@ -363,6 +396,16 @@ export class MultiplayerClient {
 
   public notifyReset(): void {
     this.room?.send(NET_MESSAGES.NOTIFY_RESET);
+  }
+
+  public sendMothershipDock(preferredSlot?: number): void {
+    this.room?.send(NET_MESSAGES.MOTHERSHIP_DOCK, {
+      ...(preferredSlot !== undefined ? { preferredSlot } : {}),
+    });
+  }
+
+  public sendMothershipUndock(): void {
+    this.room?.send(NET_MESSAGES.MOTHERSHIP_UNDOCK);
   }
 
   public sendChat(text: string): void {

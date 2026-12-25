@@ -5,6 +5,9 @@ import {
   WORLD_ISLANDS,
   aircraftDesignToSpec,
   cloneAircraftDesign,
+  computeGearRestHeight,
+  computeHangarSlotWorldTransform,
+  computeMothershipApproachSpawn,
   type AircraftDesign,
   type SpawnAtPayload,
 } from '@sky/shared';
@@ -13,6 +16,8 @@ import { FloatingOrigin } from '../world/FloatingOrigin';
 import { Ocean, sampleOceanWaveHeight } from '../world/Ocean';
 import { SkyAndClouds } from '../world/SkyAndClouds';
 import { buildIsland, type BuiltIsland } from '../world/IslandBuilder';
+import { MothershipMesh } from '../world/MothershipMesh';
+import { MothershipController } from '../world/MothershipController';
 import { AircraftMesh } from '../aircraft/AircraftMesh';
 import { FlightCamera } from '../camera/FlightCamera';
 import { InputManager } from '../input/InputManager';
@@ -20,6 +25,7 @@ import { EngineAudio } from '../audio/EngineAudio';
 import { useFlightStore } from '../store/flightStore';
 import { useMultiplayerStore } from '../store/multiplayerStore';
 import { useAircraftStore } from '../store/aircraftStore';
+import { useMothershipStore } from '../store/mothershipStore';
 import { RemoteAircraftManager } from '../network/RemoteAircraftManager';
 import { MultiplayerClient } from '../network/MultiplayerClient';
 import { publishMarkers } from '../network/markerBridge';
@@ -48,6 +54,8 @@ export class GameEngine {
   private ocean: Ocean | null = null;
   private skyAndClouds: SkyAndClouds | null = null;
   private islands: BuiltIsland[] = [];
+  private mothershipMesh: MothershipMesh | null = null;
+  private mothershipController: MothershipController | null = null;
   private aircraft: AircraftMesh | null = null;
   private remoteAircraft: RemoteAircraftManager | null = null;
   private multiplayer: MultiplayerClient | null = null;
@@ -60,6 +68,27 @@ export class GameEngine {
   private accumulator = 0;
   private simTime = 0;
   private telemetryTimer = 0;
+
+  // Fixed-timestep render interpolation buffers (eliminates aircraft/hangar micro-jitter)
+  private readonly prevRenderPos = new THREE.Vector3();
+  private readonly prevRenderQuat = new THREE.Quaternion();
+  private readonly currRenderPos = new THREE.Vector3();
+  private readonly currRenderQuat = new THREE.Quaternion();
+  private readonly interpRenderPos = new THREE.Vector3();
+  private readonly interpRenderQuat = new THREE.Quaternion();
+  private readonly tmpMsLocalPos = new THREE.Vector3();
+  private readonly tmpMsQuat = new THREE.Quaternion();
+  private prevPropAngle = 0;
+  private hasPrevRenderState = false;
+
+  private snapRenderInterpolation(): void {
+    if (!this.physics) return;
+    const s = this.physics.getTransformState();
+    this.prevRenderPos.set(s.position.x, s.position.y, s.position.z);
+    this.prevRenderQuat.set(s.quaternion.x, s.quaternion.y, s.quaternion.z, s.quaternion.w);
+    this.prevPropAngle = this.physics.getPropAngle();
+    this.hasPrevRenderState = true;
+  }
 
   public async init(): Promise<void> {
     try {
@@ -161,6 +190,13 @@ export class GameEngine {
       return built;
     });
 
+    // Flying Mothership Hub ("The Zanbani") attached directly to scene (shifted via FloatingOrigin)
+    const mothershipMesh = new MothershipMesh();
+    scene.add(mothershipMesh.root);
+    this.mothershipMesh = mothershipMesh;
+    const mothershipController = new MothershipController();
+    this.mothershipController = mothershipController;
+
     // Player aircraft mesh & trails (trails live in local scene space so shiftTrails does not double-shift)
     const aircraft = new AircraftMesh(activeDesign);
     scene.add(aircraft.root);
@@ -171,14 +207,32 @@ export class GameEngine {
     // Remote multiplayer aircraft manager & Colyseus client
     const remoteAircraft = new RemoteAircraftManager(scene);
     this.remoteAircraft = remoteAircraft;
-    const multiplayer = new MultiplayerClient(remoteAircraft, (payload) => {
-      this.spawnAt(payload);
-    });
+    const multiplayer = new MultiplayerClient(
+      remoteAircraft,
+      (payload) => {
+        this.spawnAt(payload);
+      },
+      {
+        onWorldTimeSync: (worldTimeSec) => {
+          this.mothershipController?.syncServerTime(worldTimeSec);
+        },
+        onMothershipSlotAssigned: (slot) => {
+          this.mothershipController?.setAssignedSlot(slot);
+          if (this.mothershipController) {
+            useMothershipStore
+              .getState()
+              .setDockState(this.mothershipController.getPhase(), slot);
+          }
+        },
+      }
+    );
     this.multiplayer = multiplayer;
 
     // Register floating origin listeners
     this.floatingOrigin.onShift((dx, dz) => {
       physics.shiftOrigin(dx, dz);
+      this.prevRenderPos.x -= dx;
+      this.prevRenderPos.z -= dz;
       worldRoot.position.x -= dx;
       worldRoot.position.z -= dz;
       aircraft.shiftTrails(dx, dz);
@@ -197,12 +251,20 @@ export class GameEngine {
       onOpenChat: () => useMultiplayerStore.getState().setChatOpen(true),
       isBlocked: () =>
         useFlightStore.getState().menuOpen || useMultiplayerStore.getState().chatOpen,
+      isDocked: () => this.mothershipController?.getPhase() === 'docked',
+      onLaunchFromMothership: () => this.launchFromMothership(),
     });
     this.input = input;
 
     // Register UI action callbacks
     useAircraftStore.getState().registerApplyCallback((design, options) => {
       this.applyAircraftDesign(design, options);
+    });
+
+    useMothershipStore.getState().registerActions({
+      launchFromMothership: () => this.launchFromMothership(),
+      spawnAtMothershipHub: () => this.spawnAtMothershipHub(),
+      spawnAtMothershipApproach: () => this.spawnAtMothershipApproach(),
     });
 
     useFlightStore.getState().registerActions({
@@ -257,8 +319,30 @@ export class GameEngine {
     this.renderer.setSize(width, height);
   };
 
+  private releaseFromMothershipIfNeeded(): void {
+    if (!this.mothershipController || !this.physics) return;
+    if (this.mothershipController.isExternallyControlled()) {
+      this.mothershipController.forceFlying(true);
+      this.physics.setDockControlActive(false);
+      this.multiplayer?.sendMothershipUndock();
+      useMothershipStore.getState().setDockState('flying', -1);
+    }
+  }
+
+  private syncMothershipColliderImmediate(): void {
+    if (!this.mothershipController || !this.physics) return;
+    const pose = this.mothershipController.getPose();
+    this.physics.updateMothershipBody(
+      this.floatingOrigin.toLocalPos(pose.position),
+      pose.quaternion,
+      pose.velocity,
+      true
+    );
+  }
+
   public resetToRunway(): void {
     if (!this.physics || !this.aircraft || !this.flightCamera || !this.input || !this.worldRoot) return;
+    this.releaseFromMothershipIfNeeded();
     const { dx, dz } = this.floatingOrigin.reset();
     this.physics.shiftOrigin(dx, dz);
     this.worldRoot.position.set(0, 0, 0);
@@ -266,6 +350,8 @@ export class GameEngine {
     this.input.throttle = 0;
     this.input.flaps = 0;
     this.physics.resetToRunway(this.floatingOrigin.offset);
+    this.syncMothershipColliderImmediate();
+    this.snapRenderInterpolation();
     this.aircraft.resetTrails();
     const state = this.physics.getTransformState();
     this.aircraft.updateVisuals(state, state.surfaces, this.physics.getPropAngle(), 0);
@@ -279,6 +365,7 @@ export class GameEngine {
 
   public resetToAirStart(): void {
     if (!this.physics || !this.aircraft || !this.flightCamera || !this.input || !this.worldRoot) return;
+    this.releaseFromMothershipIfNeeded();
     const { dx, dz } = this.floatingOrigin.reset();
     this.physics.shiftOrigin(dx, dz);
     this.worldRoot.position.set(0, 0, 0);
@@ -286,6 +373,8 @@ export class GameEngine {
     this.input.throttle = 0.72;
     this.input.flaps = 0;
     this.physics.resetToAirStart(this.floatingOrigin.offset);
+    this.syncMothershipColliderImmediate();
+    this.snapRenderInterpolation();
     this.aircraft.resetTrails();
     const state = this.physics.getTransformState();
     this.aircraft.updateVisuals(state, state.surfaces, this.physics.getPropAngle(), 62);
@@ -297,8 +386,88 @@ export class GameEngine {
     useFlightStore.getState().setTelemetry(this.physics.getTelemetry());
   }
 
+  public spawnAtMothershipHub(): void {
+    if (
+      !this.physics ||
+      !this.aircraft ||
+      !this.flightCamera ||
+      !this.input ||
+      !this.worldRoot ||
+      !this.mothershipController
+    ) {
+      return;
+    }
+
+    const { dx, dz } = this.floatingOrigin.reset();
+    this.physics.shiftOrigin(dx, dz);
+    this.worldRoot.position.set(0, 0, 0);
+    this.remoteAircraft?.shiftOrigin(dx, dz);
+
+    const pose = this.mothershipController.getPose();
+    const gearRestHeight = computeGearRestHeight(this.physics.spec);
+    this.mothershipController.dockImmediately(0);
+    const parked = computeHangarSlotWorldTransform(0, pose, gearRestHeight);
+
+    this.input.throttle = 0;
+    this.input.flaps = 0;
+    this.physics.setDockControlActive(true);
+    this.physics.updateMothershipBody(
+      this.floatingOrigin.toLocalPos(pose.position),
+      pose.quaternion,
+      pose.velocity,
+      true
+    );
+    this.physics.syncExternalTransform(
+      this.floatingOrigin.toLocalPos(parked.position),
+      parked.quaternion,
+      parked.linearVelocity,
+      this.floatingOrigin.offset,
+      0,
+      true,
+      420,
+      0
+    );
+    this.floatingOrigin.checkAndShift(this.physics.getTransformState().position);
+    this.snapRenderInterpolation();
+    this.aircraft.resetTrails();
+
+    const state = this.physics.getTransformState();
+    this.aircraft.updateVisuals(state, state.surfaces, this.physics.getPropAngle(), 0);
+    const shipLocal = this.floatingOrigin.toLocalPos(pose.position);
+    this.flightCamera.snapHangarView(
+      new THREE.Vector3(state.position.x, state.position.y, state.position.z),
+      new THREE.Vector3(shipLocal.x, shipLocal.y, shipLocal.z),
+      new THREE.Quaternion(pose.quaternion.x, pose.quaternion.y, pose.quaternion.z, pose.quaternion.w)
+    );
+
+    this.multiplayer?.notifyReset();
+    this.multiplayer?.sendMothershipDock(0);
+    useMothershipStore.getState().setDockState('docked', 0);
+    useFlightStore.getState().setTelemetry(this.physics.getTelemetry());
+    this.showToast('Docked aboard Zanbani Hub');
+  }
+
+  public spawnAtMothershipApproach(): void {
+    if (!this.mothershipController) return;
+    this.releaseFromMothershipIfNeeded();
+    const spawn = computeMothershipApproachSpawn(this.mothershipController.getPose());
+    this.spawnAt(spawn);
+    this.multiplayer?.notifyReset();
+  }
+
+  public launchFromMothership(): void {
+    if (!this.mothershipController) return;
+    if (!this.mothershipController.startLaunch()) return;
+    this.multiplayer?.sendMothershipUndock();
+    useMothershipStore
+      .getState()
+      .setDockState('launching', this.mothershipController.getSlot());
+    this.showToast('Launching from Zanbani Hangar');
+  }
+
   public spawnAt(payload: SpawnAtPayload): void {
     if (!this.physics || !this.aircraft || !this.flightCamera || !this.input || !this.worldRoot) return;
+    this.releaseFromMothershipIfNeeded();
     const { dx, dz } = this.floatingOrigin.reset();
     this.physics.shiftOrigin(dx, dz);
     this.worldRoot.position.set(0, 0, 0);
@@ -307,7 +476,9 @@ export class GameEngine {
     this.input.throttle = payload.throttle;
     this.input.flaps = 0;
     this.physics.spawnAt(payload, this.floatingOrigin.offset);
+    this.syncMothershipColliderImmediate();
     this.floatingOrigin.checkAndShift(this.physics.getTransformState().position);
+    this.snapRenderInterpolation();
     this.aircraft.resetTrails();
 
     const state = this.physics.getTransformState();
@@ -325,6 +496,12 @@ export class GameEngine {
 
     if (payload.reason === 'join_friend' && payload.targetNickname) {
       this.showToast(`Joined ${payload.targetNickname} in formation`);
+    } else if (payload.reason === 'mothership_approach') {
+      this.showToast(
+        payload.targetNickname
+          ? `Approaching Zanbani Hub to join ${payload.targetNickname}`
+          : 'On final approach to Zanbani Hangar'
+      );
     }
   }
 
@@ -333,15 +510,32 @@ export class GameEngine {
     options?: { resetToRunway?: boolean }
   ): void {
     if (!this.aircraft || !this.physics || !this.flightCamera) return;
+    const isExternal = this.mothershipController?.isExternallyControlled() ?? false;
     this.aircraft.rebuild(design);
     this.aircraft.resetTrails();
-    this.physics.setAircraftSpec(aircraftDesignToSpec(design), true);
+    this.physics.setAircraftSpec(aircraftDesignToSpec(design), !isExternal);
     this.flightCamera.setAircraftDesign(design);
 
     const mp = useMultiplayerStore.getState();
     this.multiplayer?.updateProfile(mp.nickname, design.colors.accent, design.id);
 
-    if (options?.resetToRunway) {
+    if (isExternal && this.mothershipController) {
+      const gearRestHeight = computeGearRestHeight(this.physics.spec);
+      const out = this.mothershipController.stepExternalControl(0, gearRestHeight);
+      this.physics.syncExternalTransform(
+        this.floatingOrigin.toLocalPos(out.worldPos),
+        out.quat,
+        out.worldVel,
+        this.floatingOrigin.offset,
+        out.throttle,
+        out.isGrounded,
+        out.propRpm,
+        0
+      );
+      const state = this.physics.getTransformState();
+      this.aircraft.updateVisuals(state, state.surfaces, this.physics.getPropAngle(), 0);
+      useFlightStore.getState().setTelemetry(this.physics.getTelemetry());
+    } else if (options?.resetToRunway) {
       this.resetToRunway();
     } else {
       const state = this.physics.getTransformState();
@@ -409,14 +603,48 @@ export class GameEngine {
     const flightCamera = this.flightCamera!;
     const ocean = this.ocean!;
     const skyAndClouds = this.skyAndClouds!;
+    const mothershipMesh = this.mothershipMesh!;
+    const mothershipController = this.mothershipController!;
     const renderer = this.renderer!;
     const scene = this.scene!;
 
-    // Fixed 120 Hz physics stepping
+    // Fixed 120 Hz physics stepping synchronized with The Zanbani orbit
     const ctrl = input.sample(frameDt);
     let steps = 0;
+    const gearRestHeight = computeGearRestHeight(physics.spec);
     while (this.accumulator >= FIXED_TIMESTEP && steps < 8) {
-      physics.step(ctrl, FIXED_TIMESTEP, this.floatingOrigin.offset);
+      const pose = mothershipController.advanceTime(FIXED_TIMESTEP);
+      const shipLocal = this.floatingOrigin.toLocalPos(pose.position);
+
+      if (mothershipController.isExternallyControlled()) {
+        const out = mothershipController.stepExternalControl(FIXED_TIMESTEP, gearRestHeight);
+        physics.updateMothershipBody(shipLocal, pose.quaternion, pose.velocity, true);
+        if (out.releaseLaunch) {
+          physics.setDockControlActive(false);
+          physics.spawnAt(out.releaseLaunch, this.floatingOrigin.offset);
+          this.snapRenderInterpolation();
+          input.throttle = out.releaseLaunch.throttle;
+          input.flaps = 0;
+          aircraft.resetTrails();
+          useMothershipStore.getState().setDockState('flying', -1);
+        } else {
+          physics.syncExternalTransform(
+            this.floatingOrigin.toLocalPos(out.worldPos),
+            out.quat,
+            out.worldVel,
+            this.floatingOrigin.offset,
+            out.throttle,
+            out.isGrounded,
+            out.propRpm,
+            FIXED_TIMESTEP
+          );
+        }
+      } else {
+        this.snapRenderInterpolation();
+        physics.updateMothershipBody(shipLocal, pose.quaternion, pose.velocity, false);
+        physics.step(ctrl, FIXED_TIMESTEP, this.floatingOrigin.offset);
+      }
+
       this.accumulator -= FIXED_TIMESTEP;
       steps++;
     }
@@ -425,8 +653,53 @@ export class GameEngine {
     const state = physics.getTransformState();
     this.floatingOrigin.checkAndShift(state.position);
 
-    const latestState = physics.getTransformState();
-    const telemetry = physics.getTelemetry();
+    let latestState = physics.getTransformState();
+    let telemetry = physics.getTelemetry();
+
+    // Evaluate rear hangar capture / approach guidance while flying
+    let approachTelemetry = {
+      active: false,
+      distanceM: 0,
+      closingSpeedMs: 0,
+      aligned: false,
+      tooFast: false,
+    };
+    if (!mothershipController.isExternallyControlled()) {
+      const approach = mothershipController.evaluateFlightApproach(
+        telemetry.worldPos,
+        latestState.quaternion,
+        latestState.linearVelocity,
+        telemetry.isCrashed
+      );
+      approachTelemetry = {
+        active: approach.inApproachCone,
+        distanceM: approach.distanceM,
+        closingSpeedMs: approach.closingSpeedMs,
+        aligned: approach.aligned,
+        tooFast: approach.tooFast,
+      };
+      if (approach.shouldCapture) {
+        physics.setDockControlActive(true);
+        mothershipController.startDockingFromFlight(
+          telemetry.worldPos,
+          latestState.quaternion,
+          0
+        );
+        aircraft.resetTrails();
+        this.multiplayer?.sendMothershipDock();
+        useMothershipStore.getState().setDockState('docking', 0);
+        this.showToast('Capturing into Zanbani Hangar...');
+        latestState = physics.getTransformState();
+        telemetry = physics.getTelemetry();
+      }
+    }
+
+    // Compute continuous render-time transforms so mothership, aircraft, camera,
+    // and docked remote pilots all render at the exact same instant (zero jitter).
+    const renderAlpha = Math.min(1, Math.max(0, this.accumulator / FIXED_TIMESTEP));
+    const renderMsPose = mothershipController.getRenderPose(this.accumulator);
+    const renderMsLocalPos = this.floatingOrigin.toLocalPos(renderMsPose.position);
+    mothershipMesh.update(renderMsLocalPos, renderMsPose.quaternion, frameDt);
 
     // Send local world-space transform to multiplayer server (~20 Hz)
     this.multiplayer?.sendTransform(
@@ -439,29 +712,98 @@ export class GameEngine {
       frameDt
     );
 
-    // Update aircraft visuals & wingtip trails
+    const dockPhase = mothershipController.getPhase();
+    let renderPropAngle = physics.getPropAngle();
+    if (mothershipController.isExternallyControlled()) {
+      const extRender = mothershipController.getRenderExternalTransform(
+        this.accumulator,
+        gearRestHeight
+      );
+      const extLocal = this.floatingOrigin.toLocalPos(extRender.worldPos);
+      this.interpRenderPos.set(extLocal.x, extLocal.y, extLocal.z);
+      this.interpRenderQuat.set(
+        extRender.quat.x,
+        extRender.quat.y,
+        extRender.quat.z,
+        extRender.quat.w
+      );
+    } else {
+      this.currRenderPos.set(
+        latestState.position.x,
+        latestState.position.y,
+        latestState.position.z
+      );
+      this.currRenderQuat.set(
+        latestState.quaternion.x,
+        latestState.quaternion.y,
+        latestState.quaternion.z,
+        latestState.quaternion.w
+      );
+      if (this.hasPrevRenderState) {
+        this.interpRenderPos.lerpVectors(
+          this.prevRenderPos,
+          this.currRenderPos,
+          renderAlpha
+        );
+        this.interpRenderQuat.slerpQuaternions(
+          this.prevRenderQuat,
+          this.currRenderQuat,
+          renderAlpha
+        );
+        renderPropAngle =
+          this.prevPropAngle + (renderPropAngle - this.prevPropAngle) * renderAlpha;
+      } else {
+        this.interpRenderPos.copy(this.currRenderPos);
+        this.interpRenderQuat.copy(this.currRenderQuat);
+      }
+    }
+
+    // Update aircraft visuals & wingtip trails with interpolated render transform
     aircraft.updateVisuals(
-      latestState,
+      {
+        ...latestState,
+        position: {
+          x: this.interpRenderPos.x,
+          y: this.interpRenderPos.y,
+          z: this.interpRenderPos.z,
+        },
+        quaternion: {
+          x: this.interpRenderQuat.x,
+          y: this.interpRenderQuat.y,
+          z: this.interpRenderQuat.z,
+          w: this.interpRenderQuat.w,
+        },
+      },
       latestState.surfaces,
-      physics.getPropAngle(),
-      telemetry.airspeedMs
+      renderPropAngle,
+      dockPhase === 'docked' || dockPhase === 'docking' ? 0 : telemetry.airspeedMs
     );
 
     // Update camera
-    const targetPos = new THREE.Vector3(
-      latestState.position.x,
-      latestState.position.y,
-      latestState.position.z
-    );
-    const targetQuat = new THREE.Quaternion(
-      latestState.quaternion.x,
-      latestState.quaternion.y,
-      latestState.quaternion.z,
-      latestState.quaternion.w
-    );
-    flightCamera.update(targetPos, targetQuat, telemetry.airspeedMs, frameDt);
+    if (dockPhase === 'docking' || dockPhase === 'docked') {
+      this.tmpMsLocalPos.set(renderMsLocalPos.x, renderMsLocalPos.y, renderMsLocalPos.z);
+      this.tmpMsQuat.set(
+        renderMsPose.quaternion.x,
+        renderMsPose.quaternion.y,
+        renderMsPose.quaternion.z,
+        renderMsPose.quaternion.w
+      );
+      flightCamera.updateHangarView(
+        this.interpRenderPos,
+        this.tmpMsLocalPos,
+        this.tmpMsQuat,
+        frameDt
+      );
+    } else {
+      flightCamera.update(
+        this.interpRenderPos,
+        this.interpRenderQuat,
+        telemetry.airspeedMs,
+        frameDt
+      );
+    }
 
-    // Update remote multiplayer aircraft & emit 60 FPS projected friend markers
+    // Update remote multiplayer aircraft & emit 60 FPS projected friend/hub markers
     if (this.remoteAircraft) {
       const markers = this.remoteAircraft.update(
         nowMs,
@@ -471,15 +813,17 @@ export class GameEngine {
         this.container.clientWidth || window.innerWidth,
         this.container.clientHeight || window.innerHeight,
         telemetry.worldPos,
-        useMultiplayerStore.getState().players
+        useMultiplayerStore.getState().players,
+        renderMsPose,
+        dockPhase !== 'flying'
       );
       publishMarkers(markers);
     }
 
     // Keep shadow frustum centered near the aircraft
     if (this.sunLight) {
-      this.sunLight.target.position.copy(targetPos);
-      this.sunLight.position.copy(targetPos).addScaledVector(SUN_DIR, 220);
+      this.sunLight.target.position.copy(this.interpRenderPos);
+      this.sunLight.position.copy(this.interpRenderPos).addScaledVector(SUN_DIR, 220);
     }
 
     // Update sky, clouds, ocean shader, and island animations (e.g. lighthouse beam)
@@ -490,7 +834,11 @@ export class GameEngine {
     }
 
     // Update procedural audio
-    this.audio.update(telemetry.throttle, telemetry.airspeedMs, telemetry.isCrashed);
+    if (dockPhase === 'docked') {
+      this.audio.update(0.06, 0, false);
+    } else {
+      this.audio.update(telemetry.throttle, telemetry.airspeedMs, telemetry.isCrashed);
+    }
 
     // Render frame
     renderer.render(scene, flightCamera.camera);
@@ -500,6 +848,13 @@ export class GameEngine {
     if (this.telemetryTimer >= TELEMETRY_INTERVAL_SEC) {
       this.telemetryTimer = 0;
       useFlightStore.getState().setTelemetry(telemetry);
+      useMothershipStore.getState().setMothershipTelemetry(
+        dockPhase,
+        mothershipController.getSlot(),
+        renderMsPose.position,
+        renderMsPose.headingDeg,
+        approachTelemetry
+      );
     }
   };
 
@@ -520,6 +875,7 @@ export class GameEngine {
     this.input?.dispose();
     this.flightCamera?.dispose();
     this.aircraft?.dispose();
+    this.mothershipMesh?.dispose();
     this.ocean?.dispose();
     this.skyAndClouds?.dispose();
     this.audio.dispose();

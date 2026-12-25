@@ -171,4 +171,7 @@ export const NET_MESSAGES = {
   NOTIFY_RESET: 'notify_reset',
   AOI_ENTER: 'aoi_enter',
   AOI_LEAVE: 'aoi_leave',
+  MOTHERSHIP_DOCK: 'mothership_dock',
+  MOTHERSHIP_UNDOCK: 'mothership_undock',
+  MOTHERSHIP_SLOT_ASSIGNED: 'mothership_slot_assigned',
 } as const;
