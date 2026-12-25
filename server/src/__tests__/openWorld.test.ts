@@ -1,17 +1,21 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { Client as ColyseusClient, type Room } from 'colyseus.js';
 import {
+  BUILTIN_AIRCRAFT_DESIGNS,
+  MAX_AIRCRAFT_DESIGN_JSON_LENGTH,
   MAX_ALLOWED_SPEED_MS,
   NET_MESSAGES,
   ROOM_NAMES,
   computeJoinFriendSpawn,
   isWithinAoi,
+  serializeAircraftDesign,
   type AoiEnterPayload,
   type AoiLeavePayload,
   type RadioMessage,
   type SpawnAtPayload,
 } from '@sky/shared';
 import {
+  sanitizeAircraftDesignJson,
   sanitizeChatText,
   sanitizeColor,
   sanitizeNickname,
@@ -30,6 +34,11 @@ describe('AntiCheat & Sanitization', () => {
 
     expect(sanitizeChatText('  Hello sky!\u0007 ')).toBe('Hello sky!');
     expect(sanitizeChatText('   ')).toBeNull();
+
+    const validJson = serializeAircraftDesign(BUILTIN_AIRCRAFT_DESIGNS[1]);
+    expect(sanitizeAircraftDesignJson(validJson)).toBe(validJson);
+    expect(sanitizeAircraftDesignJson('invalid-json')).toBe('');
+    expect(sanitizeAircraftDesignJson('x'.repeat(MAX_AIRCRAFT_DESIGN_JSON_LENGTH + 5))).toBe('');
   });
 
   it('rejects non-finite payloads and stale seq numbers', () => {
@@ -319,5 +328,11 @@ describe('OpenWorldRoom live integration', () => {
     expect(playerMsgs).toHaveLength(1);
     expect(playerMsgs[0].text).toBe('On your wing!');
     expect(playerMsgs[0].senderName).toBe('Bravo');
+
+    // Aircraft design sync via UPDATE_PROFILE
+    const jetJson = serializeAircraftDesign(BUILTIN_AIRCRAFT_DESIGNS[1]);
+    roomB.send(NET_MESSAGES.UPDATE_PROFILE, { aircraftDesign: jetJson });
+    await waitMs(200);
+    expect(roomA.state.roster.get(roomB.sessionId)?.aircraftDesign).toBe(jetJson);
   });
 });

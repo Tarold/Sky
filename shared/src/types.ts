@@ -110,6 +110,72 @@ export interface AircraftSpec {
     yaw: number;
   };
   gearSpecs: GearSpec[];
+  /** Optional collider hints for parametric aircraft designs */
+  fuselageLength?: number;
+  fuselageRadius?: number;
+}
+
+export type WingLayout = 'high' | 'mid' | 'low' | 'biplane' | 'delta';
+export type TailLayout = 'conventional' | 't-tail' | 'v-tail' | 'twin';
+export type EngineType = 'prop_nose' | 'twin_prop' | 'jet_single' | 'jet_twin';
+export type PartShape = 'box' | 'cylinder' | 'cone' | 'sphere';
+export type PartColorSlot = 'body' | 'accent' | 'secondary' | 'glass' | 'dark' | 'custom';
+
+export interface CustomAircraftPart {
+  id: string;
+  name: string;
+  shape: PartShape;
+  position: Vec3;
+  rotationDeg: Vec3;
+  scale: Vec3;
+  colorSlot: PartColorSlot;
+  customColor?: string;
+  mirrorX: boolean;
+}
+
+export interface AircraftColors {
+  body: string;
+  accent: string;
+  secondary: string;
+  glass: string;
+}
+
+export interface AircraftAirframe {
+  wingLayout: WingLayout;
+  tailLayout: TailLayout;
+  engineType: EngineType;
+  fuselageLength: number;
+  fuselageWidth: number;
+  fuselageHeight: number;
+  wingspan: number;
+  wingChord: number;
+  wingSweepDeg: number;
+  wingDihedralDeg: number;
+  tailSpan: number;
+  tailHeight: number;
+  gearHeight: number;
+}
+
+export interface AircraftFlightConfig {
+  mass: number;
+  maxThrust: number;
+  maxSpeedMs: number;
+  cl0: number;
+  cd0: number;
+  stallAngleDeg: number;
+  pitchAuthority: number;
+  rollAuthority: number;
+  yawAuthority: number;
+}
+
+export interface AircraftDesign {
+  id: string;
+  name: string;
+  builtIn?: boolean;
+  colors: AircraftColors;
+  airframe: AircraftAirframe;
+  flight: AircraftFlightConfig;
+  customParts: CustomAircraftPart[];
 }
 
 export type IslandBiome = 'hub' | 'volcano' | 'lighthouse' | 'atoll';
@@ -172,6 +238,7 @@ export interface RemotePlayerInfo {
   sessionId: string;
   nickname: string;
   color: string;
+  aircraftDesign?: string;
   isGrounded: boolean;
   isCrashed: boolean;
   nearestIsland: string;

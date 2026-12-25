@@ -20,6 +20,7 @@ import {
   PilotRosterSchema,
 } from '../schema/OpenWorldState';
 import {
+  sanitizeAircraftDesignJson,
   sanitizeChatText,
   sanitizeColor,
   sanitizeNickname,
@@ -33,6 +34,7 @@ const COARSE_UPDATE_THRESHOLD_M = 40;
 interface JoinOptions {
   nickname?: string;
   color?: string;
+  aircraftDesign?: string;
 }
 
 export class OpenWorldRoom extends Room<OpenWorldState> {
@@ -199,7 +201,7 @@ export class OpenWorldRoom extends Room<OpenWorldState> {
 
     this.onMessage(
       NET_MESSAGES.UPDATE_PROFILE,
-      (client, payload: { nickname?: unknown; color?: unknown }) => {
+      (client, payload: { nickname?: unknown; color?: unknown; aircraftDesign?: unknown }) => {
         const roster = this.state.roster.get(client.sessionId);
         if (!roster) return;
         if (payload?.nickname !== undefined) {
@@ -207,6 +209,9 @@ export class OpenWorldRoom extends Room<OpenWorldState> {
         }
         if (payload?.color !== undefined) {
           roster.color = sanitizeColor(payload.color, this.joinCounter);
+        }
+        if (payload?.aircraftDesign !== undefined) {
+          roster.aircraftDesign = sanitizeAircraftDesignJson(payload.aircraftDesign);
         }
       }
     );
@@ -223,6 +228,7 @@ export class OpenWorldRoom extends Room<OpenWorldState> {
     roster.sessionId = client.sessionId;
     roster.nickname = nickname;
     roster.color = color;
+    roster.aircraftDesign = sanitizeAircraftDesignJson(options?.aircraftDesign);
     roster.isGrounded = true;
     roster.isCrashed = false;
     roster.nearestIsland = findNearestIslandName(slot.position);

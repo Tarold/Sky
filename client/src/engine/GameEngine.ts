@@ -1,6 +1,14 @@
 import * as THREE from 'three';
 import RAPIER from '@dimforge/rapier3d-compat';
-import { FIXED_TIMESTEP, WORLD_ISLANDS, type SpawnAtPayload } from '@sky/shared';
+import {
+  FIXED_TIMESTEP,
+  WORLD_ISLANDS,
+  aircraftDesignToSpec,
+  cloneAircraftDesign,
+  serializeAircraftDesign,
+  type AircraftDesign,
+  type SpawnAtPayload,
+} from '@sky/shared';
 import { FlightPhysicsWorld } from '../physics/FlightPhysicsWorld';
 import { FloatingOrigin } from '../world/FloatingOrigin';
 import { Ocean, sampleOceanWaveHeight } from '../world/Ocean';
@@ -12,6 +20,7 @@ import { InputManager } from '../input/InputManager';
 import { EngineAudio } from '../audio/EngineAudio';
 import { useFlightStore } from '../store/flightStore';
 import { useMultiplayerStore } from '../store/multiplayerStore';
+import { useAircraftStore } from '../store/aircraftStore';
 import { RemoteAircraftManager } from '../network/RemoteAircraftManager';
 import { MultiplayerClient } from '../network/MultiplayerClient';
 import { publishMarkers } from '../network/markerBridge';
@@ -131,8 +140,18 @@ export class GameEngine {
     scene.add(ocean.mesh);
     this.ocean = ocean;
 
+    // Active aircraft design (built-in or saved custom design)
+    const activeDesign = cloneAircraftDesign(useAircraftStore.getState().getActiveDesign());
+    const storedColor = useMultiplayerStore.getState().liveryColor;
+    if (activeDesign.id === 'horizon-bush' && storedColor) {
+      activeDesign.colors.accent = storedColor;
+    }
+
     // Physics world
-    const physics = new FlightPhysicsWorld(undefined, sampleOceanWaveHeight);
+    const physics = new FlightPhysicsWorld(
+      aircraftDesignToSpec(activeDesign),
+      sampleOceanWaveHeight
+    );
     this.physics = physics;
 
     // Build stylized archipelago islands (visual LOD + Rapier colliders)
@@ -144,11 +163,11 @@ export class GameEngine {
     });
 
     // Player aircraft mesh & trails (trails live in local scene space so shiftTrails does not double-shift)
-    const initialColor = useMultiplayerStore.getState().liveryColor;
-    const aircraft = new AircraftMesh(initialColor);
+    const aircraft = new AircraftMesh(activeDesign);
     scene.add(aircraft.root);
     scene.add(aircraft.trailGroup);
     this.aircraft = aircraft;
+    flightCamera.setAircraftDimensions(activeDesign.airframe);
 
     // Remote multiplayer aircraft manager & Colyseus client
     const remoteAircraft = new RemoteAircraftManager(scene);
@@ -176,10 +195,16 @@ export class GameEngine {
       onResetAirStart: () => this.resetToAirStart(),
       onToggleHelp: () => useFlightStore.getState().toggleShowControls(),
       onOpenChat: () => useMultiplayerStore.getState().setChatOpen(true),
+      onToggleEditor: () => useAircraftStore.getState().toggleEditor(),
+      isBlocked: () => useAircraftStore.getState().editorOpen,
     });
     this.input = input;
 
     // Register UI action callbacks
+    useAircraftStore.getState().registerApplyCallback((design, options) => {
+      this.applyAircraftDesign(design, options);
+    });
+
     useFlightStore.getState().registerActions({
       resetToRunway: () => this.resetToRunway(),
       resetToAirStart: () => this.resetToAirStart(),
@@ -196,7 +221,9 @@ export class GameEngine {
       updateProfile: (nickname, color) => {
         const cleanName = nickname.trim().slice(0, 18) || useMultiplayerStore.getState().nickname;
         this.aircraft?.setAccentColor(color);
-        this.multiplayer?.updateProfile(cleanName, color);
+        const currentDesign = this.aircraft?.getDesign();
+        const designJson = currentDesign ? serializeAircraftDesign(currentDesign) : undefined;
+        this.multiplayer?.updateProfile(cleanName, color, designJson);
       },
     });
 
@@ -300,6 +327,38 @@ export class GameEngine {
     if (payload.reason === 'join_friend' && payload.targetNickname) {
       this.showToast(`Joined ${payload.targetNickname} in formation`);
     }
+  }
+
+  public applyAircraftDesign(
+    design: AircraftDesign,
+    options?: { resetToRunway?: boolean }
+  ): void {
+    if (!this.aircraft || !this.physics || !this.flightCamera) return;
+    this.aircraft.rebuild(design);
+    this.aircraft.resetTrails();
+    this.physics.setAircraftSpec(aircraftDesignToSpec(design), true);
+    this.flightCamera.setAircraftDimensions(design.airframe);
+
+    const mp = useMultiplayerStore.getState();
+    this.multiplayer?.updateProfile(
+      mp.nickname,
+      design.colors.accent,
+      serializeAircraftDesign(design)
+    );
+
+    if (options?.resetToRunway) {
+      this.resetToRunway();
+    } else {
+      const state = this.physics.getTransformState();
+      const speed = Math.hypot(
+        state.linearVelocity.x,
+        state.linearVelocity.y,
+        state.linearVelocity.z
+      );
+      this.aircraft.updateVisuals(state, state.surfaces, this.physics.getPropAngle(), speed);
+      useFlightStore.getState().setTelemetry(this.physics.getTelemetry());
+    }
+    this.showToast(`Aircraft: ${design.name}`);
   }
 
   private showToast(message: string): void {

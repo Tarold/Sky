@@ -1,5 +1,12 @@
 import * as THREE from 'three';
-import type { RemotePlayerInfo, Vec3 } from '@sky/shared';
+import {
+  DEFAULT_AIRCRAFT_DESIGN,
+  cloneAircraftDesign,
+  parseAircraftDesignJson,
+  type AircraftDesign,
+  type RemotePlayerInfo,
+  type Vec3,
+} from '@sky/shared';
 import { AircraftMesh } from '../aircraft/AircraftMesh';
 import type { FloatingOrigin } from '../world/FloatingOrigin';
 import { RemoteInterpolator, type RemoteTransformSnapshot } from './RemoteInterpolator';
@@ -11,7 +18,16 @@ interface RemoteAircraftEntry {
   propAngle: number;
   nickname: string;
   color: string;
+  designJson: string;
   lastWorldPos: Vec3;
+}
+
+function buildRemoteDesign(designJson: string, fallbackColor: string): AircraftDesign {
+  const parsed = parseAircraftDesignJson(designJson);
+  if (parsed) return parsed;
+  const base = cloneAircraftDesign(DEFAULT_AIRCRAFT_DESIGN);
+  base.colors.accent = fallbackColor;
+  return base;
 }
 
 const EDGE_MARGIN_PX = 34;
@@ -34,11 +50,12 @@ export class RemoteAircraftManager {
   public upsertSnapshot(
     sessionId: string,
     snapshot: RemoteTransformSnapshot,
-    meta: { nickname: string; color: string }
+    meta: { nickname: string; color: string; aircraftDesign?: string }
   ): void {
+    const designJson = meta.aircraftDesign ?? '';
     let entry = this.entries.get(sessionId);
     if (!entry) {
-      const mesh = new AircraftMesh(meta.color);
+      const mesh = new AircraftMesh(buildRemoteDesign(designJson, meta.color));
       this.scene.add(mesh.root);
       this.scene.add(mesh.trailGroup);
       entry = {
@@ -47,12 +64,17 @@ export class RemoteAircraftManager {
         propAngle: 0,
         nickname: meta.nickname,
         color: meta.color,
+        designJson,
         lastWorldPos: { ...snapshot.position },
       };
       this.entries.set(sessionId, entry);
     } else {
       entry.nickname = meta.nickname;
-      if (entry.color !== meta.color) {
+      if (designJson && entry.designJson !== designJson) {
+        entry.designJson = designJson;
+        entry.color = meta.color;
+        entry.mesh.rebuild(buildRemoteDesign(designJson, meta.color));
+      } else if (entry.color !== meta.color) {
         entry.color = meta.color;
         entry.mesh.setAccentColor(meta.color);
       }
@@ -61,11 +83,21 @@ export class RemoteAircraftManager {
     entry.interpolator.push(snapshot);
   }
 
-  public updateMeta(sessionId: string, nickname: string, color: string): void {
+  public updateMeta(
+    sessionId: string,
+    nickname: string,
+    color: string,
+    aircraftDesign?: string
+  ): void {
     const entry = this.entries.get(sessionId);
     if (!entry) return;
     entry.nickname = nickname;
-    if (entry.color !== color) {
+    const designJson = aircraftDesign ?? '';
+    if (designJson !== entry.designJson) {
+      entry.designJson = designJson;
+      entry.color = color;
+      entry.mesh.rebuild(buildRemoteDesign(designJson, color));
+    } else if (entry.color !== color) {
       entry.color = color;
       entry.mesh.setAccentColor(color);
     }

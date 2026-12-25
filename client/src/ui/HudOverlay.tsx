@@ -7,16 +7,19 @@ import {
   Volume2,
   VolumeX,
   Wind,
+  Wrench,
 } from 'lucide-react';
 import { WORLD_ISLANDS } from '@sky/shared';
 import { useFlightStore } from '../store/flightStore';
 import { useMultiplayerStore } from '../store/multiplayerStore';
+import { useAircraftStore } from '../store/aircraftStore';
 import { ArtificialHorizon } from './ArtificialHorizon';
 import { CompassBar } from './CompassBar';
 import { MiniRadar } from './MiniRadar';
 import { FriendMarkersOverlay } from './FriendMarkersOverlay';
 import { MultiplayerPanel } from './MultiplayerPanel';
 import { RadioChat } from './RadioChat';
+import { AircraftEditorModal } from './AircraftEditorModal';
 
 export function HudOverlay() {
   const telemetry = useFlightStore((s) => s.telemetry);
@@ -30,6 +33,8 @@ export function HudOverlay() {
   const toggleShowControls = useFlightStore((s) => s.toggleShowControls);
   const remotePlayersMap = useMultiplayerStore((s) => s.players);
   const toast = useMultiplayerStore((s) => s.toast);
+  const editorOpen = useAircraftStore((s) => s.editorOpen);
+  const openEditor = useAircraftStore((s) => s.openEditor);
   const remotePlayers = Object.values(remotePlayersMap);
 
   const kts = telemetry.airspeedMs * 1.94384;
@@ -86,6 +91,14 @@ export function HudOverlay() {
 
         {/* Right quick-action pills + anchored controls drawer */}
         <div className="pointer-events-auto relative flex flex-wrap justify-end gap-1.5">
+          <button
+            onClick={openEditor}
+            className="flex cursor-pointer items-center gap-1 rounded-full border border-sky-300/45 bg-sky-500/25 px-3 py-1.5 text-xs font-medium text-sky-100 backdrop-blur-md transition hover:bg-sky-500/40"
+            title="Aircraft Editor / Hangar (G)"
+          >
+            <Wrench className="h-3.5 w-3.5" />
+            Редактор
+          </button>
           <button
             onClick={actions.resetToAirStart}
             className="flex cursor-pointer items-center gap-1 rounded-full border border-amber-300/40 bg-amber-500/25 px-3 py-1.5 text-xs font-medium text-amber-100 backdrop-blur-md transition hover:bg-amber-500/40"
@@ -176,6 +189,8 @@ export function HudOverlay() {
                 <span className="font-mono text-right">R / T</span>
                 <span className="text-slate-400">Radio Chat</span>
                 <span className="font-mono text-right">Enter</span>
+                <span className="text-slate-400">Aircraft Editor</span>
+                <span className="font-mono text-right">G</span>
               </div>
             </div>
           )}
@@ -317,6 +332,7 @@ export function HudOverlay() {
         </div>
       </div>
     </div>
+    {editorOpen && <AircraftEditorModal />}
     </>
   );
 }

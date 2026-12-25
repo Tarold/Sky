@@ -233,29 +233,34 @@ export function computeAeroForcesAndTorques(
   let ty = -yawInput * spec.controlAuthority.yaw * authorityFactor;
   let tz = -rollInput * spec.controlAuthority.roll * authorityFactor;
 
+  // Inertia ratios relative to baseline trainer (1.0 for DEFAULT_AIRCRAFT_SPEC)
+  const ixRatio = clamp(spec.inertia.x / 1650, 0.4, 4.0);
+  const iyRatio = clamp(spec.inertia.y / 2650, 0.4, 4.0);
+  const izRatio = clamp(spec.inertia.z / 1400, 0.4, 4.0);
+
   // Static aerodynamic stability (gentle restoring moments)
   const stabFactor = clamp(q / 1400, 0, 2.2);
   const cruiseTrimAlpha = 0.015; // slight nose-up trim for smooth level flight at cruise
-  tx += -2100 * (aoaRad - cruiseTrimAlpha) * stabFactor; // Pitch static stability
-  ty += -2400 * sideslipRad * stabFactor; // Weathercock yaw stability
-  tz += 1550 * sideslipRad * stabFactor; // Dihedral roll stability
+  tx += -2100 * ixRatio * (aoaRad - cruiseTrimAlpha) * stabFactor; // Pitch static stability
+  ty += -2400 * iyRatio * sideslipRad * stabFactor; // Weathercock yaw stability
+  tz += 1550 * izRatio * sideslipRad * stabFactor; // Dihedral roll stability
 
   // Stall wing-drop & incipient spin tendency
   if (isStalling && airspeedMs > 12) {
     const stallExcess = clamp((Math.abs(aoaRad) - spec.stallAngleRad) / 0.25, 0, 1);
     // Natural nose-drop pitching moment helps recovery
-    tx += -2400 * stallExcess * Math.sign(aoaRad) * stabFactor;
+    tx += -2400 * ixRatio * stallExcess * Math.sign(aoaRad) * stabFactor;
     // Asymmetric wing drop aggravated by sideslip or yaw/roll input
     const spinTrigger = sideslipRad * 3.0 + rollInput * 0.45 + yawInput * 0.35;
-    tz += -1600 * stallExcess * (spinTrigger || 0.28) * stabFactor;
-    ty += -750 * stallExcess * spinTrigger * stabFactor;
+    tz += -1600 * izRatio * stallExcess * (spinTrigger || 0.28) * stabFactor;
+    ty += -750 * iyRatio * stallExcess * spinTrigger * stabFactor;
   }
 
   // Rotational aerodynamic damping (opposes local angular velocity)
   const dampScale = clamp((q + 220) / 1100, 0.2, 2.6);
-  tx += -omegaLocal.x * 4200 * dampScale;
-  ty += -omegaLocal.y * 3800 * dampScale;
-  tz += -omegaLocal.z * 3000 * dampScale;
+  tx += -omegaLocal.x * 4200 * ixRatio * dampScale;
+  ty += -omegaLocal.y * 3800 * iyRatio * dampScale;
+  tz += -omegaLocal.z * 3000 * izRatio * dampScale;
 
   // Rotate local forces & torques into world space
   const worldForce = quatRotateVec(state.quaternion, { x: fx, y: fy, z: fz });

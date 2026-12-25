@@ -78,10 +78,12 @@ function computeEulerFromQuat(q: { x: number; y: number; z: number; w: number })
  */
 export class FlightPhysicsWorld {
   public readonly world: RAPIER.World;
-  public readonly spec: AircraftSpec;
+  public spec: AircraftSpec;
   public readonly fbw = new FlyByWireController();
   public readonly aircraftBody: RAPIER.RigidBody;
 
+  private fuselageCollider!: RAPIER.Collider;
+  private wingCollider!: RAPIER.Collider;
   private readonly terrainBodies: RAPIER.RigidBody[] = [];
   private simTime = 0;
   private propAngle = 0;
@@ -114,23 +116,34 @@ export class FlightPhysicsWorld {
       .setCanSleep(false);
 
     this.aircraftBody = this.world.createRigidBody(bodyDesc);
+    this.buildAircraftColliders(spec);
+
+    this.lastTelemetry = this.createInitialTelemetry();
+    this.resetToRunway();
+  }
+
+  private buildAircraftColliders(spec: AircraftSpec): void {
+    const fuseLen = spec.fuselageLength ?? 7.6;
+    const fuseRad = spec.fuselageRadius ?? 0.56;
+    const halfLen = Math.max(0.8, (fuseLen - fuseRad * 2) * 0.42);
+    const wingHalfSpan = Math.max(2.5, spec.wingspan * 0.49);
 
     // Main fuselage collider (explicit mass properties keep inertia realistic & stable)
-    const fuselageDesc = RAPIER.ColliderDesc.capsule(2.1, 0.56)
+    const fuselageDesc = RAPIER.ColliderDesc.capsule(halfLen, fuseRad)
       .setRotation({ x: Math.SQRT1_2, y: 0, z: 0, w: Math.SQRT1_2 })
       .setTranslation(0, 0.05, 0)
       .setFriction(0.25)
       .setRestitution(0.05)
       .setDensity(0); // explicit mass properties set on body below
-    this.world.createCollider(fuselageDesc, this.aircraftBody);
+    this.fuselageCollider = this.world.createCollider(fuselageDesc, this.aircraftBody);
 
     // Wing collider (gives realistic wingtip impact envelope)
-    const wingDesc = RAPIER.ColliderDesc.cuboid(5.4, 0.14, 0.72)
-      .setTranslation(0, 0.62, -0.15)
+    const wingDesc = RAPIER.ColliderDesc.cuboid(wingHalfSpan, 0.14, 0.72)
+      .setTranslation(0, 0.55, -0.15)
       .setFriction(0.35)
       .setRestitution(0.05)
       .setDensity(0);
-    this.world.createCollider(wingDesc, this.aircraftBody);
+    this.wingCollider = this.world.createCollider(wingDesc, this.aircraftBody);
 
     // Explicit mass & principal inertia tensor matching aircraft spec
     this.aircraftBody.setAdditionalMassProperties(
@@ -140,9 +153,43 @@ export class FlightPhysicsWorld {
       { x: 0, y: 0, z: 0, w: 1 },
       true
     );
+  }
 
-    this.lastTelemetry = this.createInitialTelemetry();
-    this.resetToRunway();
+  public setAircraftSpec(spec: AircraftSpec, reseatIfGrounded = true): void {
+    this.spec = spec;
+    if (this.fuselageCollider) {
+      this.world.removeCollider(this.fuselageCollider, false);
+    }
+    if (this.wingCollider) {
+      this.world.removeCollider(this.wingCollider, false);
+    }
+    this.buildAircraftColliders(spec);
+
+    if (reseatIfGrounded && this.isGrounded && !this.isCrashed) {
+      const p = this.aircraftBody.translation();
+      const ray = new RAPIER.Ray({ x: p.x, y: p.y + 4, z: p.z }, { x: 0, y: -1, z: 0 });
+      const hit = this.world.castRay(
+        ray,
+        20,
+        true,
+        undefined,
+        undefined,
+        undefined,
+        this.aircraftBody
+      );
+      if (hit) {
+        const surfaceY = p.y + 4 - hit.timeOfImpact;
+        const noseGear = spec.gearSpecs[0];
+        const gearRestHeight =
+          Math.abs(noseGear.localAttach.y) + noseGear.restLength + noseGear.wheelRadius;
+        const targetY = surfaceY + gearRestHeight - 0.12;
+        this.aircraftBody.setTranslation({ x: p.x, y: targetY, z: p.z }, true);
+        const vel = this.aircraftBody.linvel();
+        this.aircraftBody.setLinvel({ x: vel.x, y: 0, z: vel.z }, true);
+      }
+    }
+
+    this.world.propagateModifiedBodyPositionsToColliders();
   }
 
   private createInitialTelemetry(): FlightTelemetry {

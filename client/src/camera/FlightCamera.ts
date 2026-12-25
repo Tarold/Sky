@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import type { CameraMode } from '@sky/shared';
+import type { AircraftAirframe, CameraMode } from '@sky/shared';
 
 function clamp(v: number, min: number, max: number): number {
   return Math.max(min, Math.min(max, v));
@@ -23,6 +23,8 @@ export class FlightCamera {
   private orbitYaw = 0;
   private orbitPitch = 0.22;
   private orbitDist = 17;
+  private cockpitEyeOffset = new THREE.Vector3(0, 0.78, -0.65);
+  private chaseScale = 1.0;
   private isDragging = false;
   private lastX = 0;
   private lastY = 0;
@@ -62,6 +64,17 @@ export class FlightCamera {
     window.addEventListener('pointerup', this.handlePointerUp);
   }
 
+  public setAircraftDimensions(airframe: AircraftAirframe): void {
+    const scale = clamp(airframe.wingspan / 11.0, 0.85, 1.85);
+    this.chaseScale = scale;
+    this.orbitDist = 17 * scale;
+    this.cockpitEyeOffset.set(
+      0,
+      Math.max(0.55, airframe.fuselageHeight * 0.68),
+      -airframe.fuselageLength * 0.09
+    );
+  }
+
   public shiftOrigin(dx: number, dz: number): void {
     this.currentPos.x -= dx;
     this.currentPos.z -= dz;
@@ -93,8 +106,8 @@ export class FlightCamera {
     const up = new THREE.Vector3(0, 1, 0).applyQuaternion(targetQuat);
 
     if (this.mode === 'cockpit') {
-      const eyeOffset = new THREE.Vector3(0, 0.78, -0.65).applyQuaternion(targetQuat);
-      const lookOffset = new THREE.Vector3(0, 0.55, -28).applyQuaternion(targetQuat);
+      const eyeOffset = this.cockpitEyeOffset.clone().applyQuaternion(targetQuat);
+      const lookOffset = new THREE.Vector3(0, this.cockpitEyeOffset.y * 0.7, -28).applyQuaternion(targetQuat);
       this.camera.position.copy(targetPos).add(eyeOffset);
       this.camera.up.copy(up);
       this.camera.lookAt(targetPos.clone().add(lookOffset));
@@ -123,9 +136,9 @@ export class FlightCamera {
       this.orbitPitch += (0.20 - this.orbitPitch) * recenter;
     }
 
-    const baseOffset = new THREE.Vector3(0, 3.6, 13.5);
+    const baseOffset = new THREE.Vector3(0, 3.6 * this.chaseScale, 13.5 * this.chaseScale);
     const rotatedOffset = baseOffset.clone().applyAxisAngle(new THREE.Vector3(0, 1, 0), this.orbitYaw);
-    rotatedOffset.y = 3.2 + Math.sin(this.orbitPitch) * 6.5;
+    rotatedOffset.y = (3.2 + Math.sin(this.orbitPitch) * 6.5) * this.chaseScale;
 
     // Flatten target forward vector slightly so camera banks gently & stays comfortable
     const horizonFwd = new THREE.Vector3(fwd.x, fwd.y * 0.45, fwd.z).normalize();

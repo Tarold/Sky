@@ -16,6 +16,8 @@ export interface InputCallbacks {
   onResetAirStart: () => void;
   onToggleHelp: () => void;
   onOpenChat?: () => void;
+  onToggleEditor?: () => void;
+  isBlocked?: () => boolean;
 }
 
 /**
@@ -37,7 +39,10 @@ export class InputManager {
   }
 
   private readonly onKeyDown = (e: KeyboardEvent) => {
-    if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
+    if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement || e.target instanceof HTMLSelectElement) return;
+    if (this.callbacks.isBlocked?.()) {
+      return;
+    }
     const code = e.code;
 
     if (code === 'Enter' && !e.repeat && this.callbacks.onOpenChat) {
@@ -71,6 +76,8 @@ export class InputManager {
         this.callbacks.onResetAirStart();
       } else if (code === 'KeyH') {
         this.callbacks.onToggleHelp();
+      } else if (code === 'KeyG' && this.callbacks.onToggleEditor) {
+        this.callbacks.onToggleEditor();
       }
     }
 
@@ -82,6 +89,7 @@ export class InputManager {
   };
 
   private readonly onWheel = (e: WheelEvent) => {
+    if (this.callbacks.isBlocked?.()) return;
     this.throttle = clamp(this.throttle - Math.sign(e.deltaY) * 0.05, 0, 1);
   };
 
@@ -91,7 +99,12 @@ export class InputManager {
 
   public sample(dt: number): ControlInput {
     const active = document.activeElement;
-    if (active instanceof HTMLInputElement || active instanceof HTMLTextAreaElement) {
+    if (
+      this.callbacks.isBlocked?.() ||
+      active instanceof HTMLInputElement ||
+      active instanceof HTMLTextAreaElement ||
+      active instanceof HTMLSelectElement
+    ) {
       this.keys.clear();
       return {
         pitch: 0,
