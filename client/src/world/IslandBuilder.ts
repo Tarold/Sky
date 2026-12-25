@@ -625,19 +625,6 @@ export function buildIsland(
   highMesh.receiveShadow = true;
   highGroup.add(highMesh);
 
-  // Stylized shoreline foam ring
-  const foamRingGeom = new THREE.RingGeometry(def.radius * 0.88, def.radius * 1.04, 36);
-  foamRingGeom.rotateX(-Math.PI / 2);
-  const foamMat = new THREE.MeshBasicMaterial({
-    color: initialTheme.terrain.foamRingColor,
-    transparent: true,
-    opacity: initialTheme.terrain.foamRingOpacity,
-    depthWrite: false,
-  });
-  const foamRing = new THREE.Mesh(foamRingGeom, foamMat);
-  foamRing.position.y = 0.7;
-  highGroup.add(foamRing);
-
   if (def.runway) {
     highGroup.add(createRunwayMesh(def.runway, def.position));
   }
@@ -670,8 +657,6 @@ export function buildIsland(
         terrainMat.flatShading = t.flatShading;
         terrainMat.needsUpdate = true;
       }
-      foamMat.color.set(t.foamRingColor);
-      foamMat.opacity = t.foamRingOpacity;
 
       const sig = getTerrainPaletteSignature(t);
       if (sig !== lastPaletteSig) {

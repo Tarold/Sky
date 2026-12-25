@@ -151,6 +151,7 @@ export class GameEngine {
     renderer.toneMapping = toThreeToneMapping(initialTheme.renderer.toneMapping);
     renderer.toneMappingExposure = initialTheme.renderer.exposure;
     renderer.shadowMap.enabled = true;
+    renderer.shadowMap.autoUpdate = false;
     renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     this.container.appendChild(renderer.domElement);
     this.renderer = renderer;
@@ -993,7 +994,10 @@ export class GameEngine {
       this.audio.update(telemetry.throttle, telemetry.airspeedMs, telemetry.isCrashed);
     }
 
-    // Render frame
+    // Render frame (shadow map once per frame + backdrop pre-pass for water refraction/depth)
+    renderer.shadowMap.needsUpdate = true;
+    ocean.renderBackdrop(renderer, scene, flightCamera.camera);
+    renderer.shadowMap.needsUpdate = false;
     renderer.render(scene, flightCamera.camera);
 
     // Push throttled telemetry snapshot to Zustand (~25 Hz)
