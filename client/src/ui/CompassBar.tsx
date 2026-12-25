@@ -25,8 +25,8 @@ function wrapDeltaDeg(targetDeg: number, headingDeg: number): number {
 }
 
 export function CompassBar({ headingDeg, worldPos }: CompassBarProps) {
-  const width = 360;
-  const pxPerDeg = 3.2;
+  const width = 340;
+  const pxPerDeg = 3.0;
   const halfSpanDeg = width / (2 * pxPerDeg);
 
   const ticks: number[] = [];
@@ -39,11 +39,14 @@ export function CompassBar({ headingDeg, worldPos }: CompassBarProps) {
   return (
     <div className="pointer-events-none flex flex-col items-center">
       <div
-        className="relative overflow-hidden rounded-full border border-white/25 bg-slate-950/45 shadow-lg backdrop-blur-md"
-        style={{ width, height: 34 }}
+        className="relative overflow-hidden [mask-image:linear-gradient(to_right,transparent,black_14%,black_86%,transparent)]"
+        style={{ width, height: 28 }}
       >
+        {/* Subtle top datum line */}
+        <div className="absolute inset-x-0 top-0 h-px bg-white/30" />
+
         {/* Center heading lubber triangle */}
-        <div className="absolute left-1/2 top-0 z-10 -translate-x-1/2 border-x-[5px] border-t-[6px] border-x-transparent border-t-amber-300" />
+        <div className="hud-svg-shadow absolute left-1/2 top-0 z-10 -translate-x-1/2 border-x-[4px] border-t-[5px] border-x-transparent border-t-amber-300" />
 
         {/* Degree & cardinal ticks */}
         {ticks.map((deg) => {
@@ -58,12 +61,16 @@ export function CompassBar({ headingDeg, worldPos }: CompassBarProps) {
               style={{ left: x }}
             >
               <div
-                className={isMajor ? 'h-2.5 w-px bg-white/80' : 'h-1.5 w-px bg-white/35'}
+                className={
+                  isMajor
+                    ? 'h-2.5 w-px bg-white/85'
+                    : 'h-1.5 w-px bg-white/40'
+                }
               />
               {label && (
                 <span
-                  className={`mt-0.5 font-mono text-[10px] leading-none ${
-                    CARDINALS[norm] ? 'font-semibold text-sky-200' : 'text-white/75'
+                  className={`hud-text-shadow mt-0.5 font-mono text-[10px] leading-none tabular-nums ${
+                    CARDINALS[norm] ? 'font-semibold text-white' : 'text-white/75'
                   }`}
                 >
                   {label}
@@ -73,7 +80,7 @@ export function CompassBar({ headingDeg, worldPos }: CompassBarProps) {
           );
         })}
 
-        {/* Island bearing diamond markers */}
+        {/* Island bearing markers */}
         {WORLD_ISLANDS.map((island) => {
           const dx = island.position.x - worldPos.x;
           const dz = island.position.z - worldPos.z;
@@ -81,19 +88,20 @@ export function CompassBar({ headingDeg, worldPos }: CompassBarProps) {
           if (dist < 180) return null;
           const bearing = ((Math.atan2(dx, -dz) * 180) / Math.PI + 360) % 360;
           const delta = wrapDeltaDeg(bearing, headingDeg);
-          if (Math.abs(delta) > halfSpanDeg - 4) return null;
+          if (Math.abs(delta) > halfSpanDeg - 6) return null;
           const x = width / 2 + delta * pxPerDeg;
           return (
             <div
               key={island.id}
-              className="absolute bottom-1 h-2 w-2 -translate-x-1/2 rotate-45 border border-white/80"
+              className="absolute bottom-0.5 h-1.5 w-1.5 -translate-x-1/2 rotate-45"
               style={{ left: x, backgroundColor: island.color }}
               title={island.name}
             />
           );
         })}
       </div>
-      <div className="mt-1 rounded bg-slate-950/55 px-2 py-0.5 font-mono text-[11px] font-semibold tracking-wider text-amber-300 backdrop-blur-sm">
+
+      <div className="hud-text-shadow -mt-0.5 font-mono text-[11px] font-semibold tracking-widest text-amber-300 tabular-nums">
         HDG {String(Math.round(headingDeg) % 360).padStart(3, '0')}°
       </div>
     </div>

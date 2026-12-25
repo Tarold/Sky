@@ -1,10 +1,10 @@
 import { Client, type Room } from 'colyseus.js';
 import {
+  DEFAULT_AIRCRAFT_DESIGN,
   DEFAULT_SERVER_PORT,
   NET_MESSAGES,
   NET_SEND_RATE_HZ,
   ROOM_NAMES,
-  serializeAircraftDesign,
   type AoiEnterPayload,
   type AoiLeavePayload,
   type ClientTransformPayload,
@@ -20,7 +20,7 @@ interface ServerRosterItem {
   sessionId: string;
   nickname: string;
   color: string;
-  aircraftDesign?: string;
+  aircraftId: string;
   isGrounded: boolean;
   isCrashed: boolean;
   nearestIsland: string;
@@ -113,14 +113,12 @@ export class MultiplayerClient {
     store.setStatus('connecting');
 
     const client = new Client(this.serverUrl);
-    const activeDesignJson = serializeAircraftDesign(
-      useAircraftStore.getState().getActiveDesign()
-    );
+    const activeAircraftId = useAircraftStore.getState().activeAircraftId;
     client
       .joinOrCreate<OpenWorldRoomState>(ROOM_NAMES.OPEN_WORLD, {
         nickname: store.nickname,
         color: store.liveryColor,
-        aircraftDesign: activeDesignJson,
+        aircraftId: activeAircraftId,
       })
       .then((room) => {
         this.connecting = false;
@@ -174,7 +172,7 @@ export class MultiplayerClient {
       const meta = {
         nickname: rosterItem?.nickname ?? `Pilot-${payload.sessionId.slice(0, 4).toUpperCase()}`,
         color: rosterItem?.color ?? '#38bdf8',
-        aircraftDesign: rosterItem?.aircraftDesign ?? '',
+        aircraftId: rosterItem?.aircraftId ?? DEFAULT_AIRCRAFT_DESIGN.id,
       };
       this.remoteAircraft.upsertSnapshot(
         payload.sessionId,
@@ -229,14 +227,19 @@ export class MultiplayerClient {
         sessionId,
         nickname: item.nickname,
         color: item.color,
-        aircraftDesign: item.aircraftDesign ?? '',
+        aircraftId: item.aircraftId || DEFAULT_AIRCRAFT_DESIGN.id,
         isGrounded: item.isGrounded,
         isCrashed: item.isCrashed,
         nearestIsland: item.nearestIsland,
         worldPos: inAoi && existing ? existing.worldPos : { x: item.coarseX, y: 120, z: item.coarseZ },
         inAoi,
       });
-      this.remoteAircraft.updateMeta(sessionId, item.nickname, item.color, item.aircraftDesign ?? '');
+      this.remoteAircraft.updateMeta(
+        sessionId,
+        item.nickname,
+        item.color,
+        item.aircraftId || DEFAULT_AIRCRAFT_DESIGN.id
+      );
     };
 
     room.state.roster.onAdd((item, sessionId) => {
@@ -259,7 +262,7 @@ export class MultiplayerClient {
       const meta = {
         nickname: rosterItem?.nickname ?? `Pilot-${sessionId.slice(0, 4).toUpperCase()}`,
         color: rosterItem?.color ?? '#38bdf8',
-        aircraftDesign: rosterItem?.aircraftDesign ?? '',
+        aircraftId: rosterItem?.aircraftId ?? DEFAULT_AIRCRAFT_DESIGN.id,
       };
       this.remoteAircraft.upsertSnapshot(
         sessionId,
@@ -373,12 +376,12 @@ export class MultiplayerClient {
     this.room.send(NET_MESSAGES.JOIN_FRIEND, { targetId: sessionId });
   }
 
-  public updateProfile(nickname: string, color: string, aircraftDesign?: string): void {
+  public updateProfile(nickname: string, color: string, aircraftId?: string): void {
     useMultiplayerStore.getState().setProfile(nickname, color);
     this.room?.send(NET_MESSAGES.UPDATE_PROFILE, {
       nickname,
       color,
-      ...(aircraftDesign !== undefined ? { aircraftDesign } : {}),
+      ...(aircraftId !== undefined ? { aircraftId } : {}),
     });
   }
 

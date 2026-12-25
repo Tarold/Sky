@@ -5,7 +5,7 @@ export class PilotRosterSchema extends Schema {
   @type('string') sessionId = '';
   @type('string') nickname = '';
   @type('string') color = '#f97316';
-  @type('string') aircraftDesign = '';
+  @type('string') aircraftId = 'horizon-bush';
   @type('boolean') isGrounded = true;
   @type('boolean') isCrashed = false;
   @type('string') nearestIsland = 'Horizon Hub';

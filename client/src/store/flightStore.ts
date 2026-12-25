@@ -1,6 +1,11 @@
 import { create } from 'zustand';
 import type { CameraMode, FlightTelemetry } from '@sky/shared';
 
+export type HudMode = 'full' | 'minimal' | 'off';
+export type PauseMenuTab = 'flight' | 'aircraft' | 'multiplayer' | 'controls';
+
+const HUD_MODE_ORDER: readonly HudMode[] = ['full', 'minimal', 'off'];
+
 export interface FlightActions {
   resetToRunway: () => void;
   resetToAirStart: () => void;
@@ -41,7 +46,9 @@ interface FlightStoreState {
   cameraMode: CameraMode;
   invertPitch: boolean;
   muted: boolean;
-  showControls: boolean;
+  hudMode: HudMode;
+  menuOpen: boolean;
+  menuTab: PauseMenuTab;
   ready: boolean;
   error: string | null;
   actions: FlightActions;
@@ -49,7 +56,12 @@ interface FlightStoreState {
   setCameraMode: (mode: CameraMode) => void;
   setInvertPitch: (invert: boolean) => void;
   setMuted: (muted: boolean) => void;
-  toggleShowControls: () => void;
+  setHudMode: (mode: HudMode) => void;
+  cycleHudMode: () => void;
+  setMenuOpen: (open: boolean) => void;
+  toggleMenuOpen: () => void;
+  setMenuTab: (tab: PauseMenuTab) => void;
+  openMenuToTab: (tab: PauseMenuTab) => void;
   setReady: (ready: boolean) => void;
   setError: (error: string | null) => void;
   registerActions: (actions: FlightActions) => void;
@@ -62,7 +74,9 @@ export const useFlightStore = create<FlightStoreState>((set) => ({
   cameraMode: 'chase',
   invertPitch: false,
   muted: false,
-  showControls: false,
+  hudMode: 'full',
+  menuOpen: false,
+  menuTab: 'flight',
   ready: false,
   error: null,
   actions: {
@@ -77,7 +91,16 @@ export const useFlightStore = create<FlightStoreState>((set) => ({
   setCameraMode: (cameraMode) => set({ cameraMode }),
   setInvertPitch: (invertPitch) => set({ invertPitch }),
   setMuted: (muted) => set({ muted }),
-  toggleShowControls: () => set((s) => ({ showControls: !s.showControls })),
+  setHudMode: (hudMode) => set({ hudMode }),
+  cycleHudMode: () =>
+    set((s) => {
+      const idx = HUD_MODE_ORDER.indexOf(s.hudMode);
+      return { hudMode: HUD_MODE_ORDER[(idx + 1) % HUD_MODE_ORDER.length] };
+    }),
+  setMenuOpen: (menuOpen) => set({ menuOpen }),
+  toggleMenuOpen: () => set((s) => ({ menuOpen: !s.menuOpen })),
+  setMenuTab: (menuTab) => set({ menuTab }),
+  openMenuToTab: (menuTab) => set({ menuOpen: true, menuTab }),
   setReady: (ready) => set({ ready }),
   setError: (error) => set({ error }),
   registerActions: (actions) => set({ actions }),

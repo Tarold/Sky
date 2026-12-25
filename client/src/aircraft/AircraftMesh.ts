@@ -3,6 +3,7 @@ import {
   DEFAULT_AIRCRAFT_DESIGN,
   cloneAircraftDesign,
   computeGearSpecs,
+  computeWingtipPositions,
   sanitizeAircraftDesign,
   type AircraftDesign,
   type ControlSurfaceState,
@@ -10,6 +11,7 @@ import {
   type PartColorSlot,
   type PlayerTransformState,
 } from '@sky/shared';
+import { loadGltfAircraft } from './GltfAircraftLoader';
 
 const TRAIL_POINTS = 28;
 const DEG2RAD = Math.PI / 180;
@@ -35,9 +37,13 @@ export class AircraftMesh {
   public readonly trailGroup = new THREE.Group();
 
   private design: AircraftDesign;
-  private accentMat!: THREE.MeshStandardMaterial;
+  private accentMaterials: THREE.MeshStandardMaterial[] = [];
+  private rebuildGeneration = 0;
+  private disposed = false;
+  private isGltfVisual = false;
 
   private propRefs: PropRef[] = [];
+  private gltfPropellers: THREE.Object3D[] = [];
   private afterburnerCones: THREE.Mesh[] = [];
   private leftAilerons: THREE.Object3D[] = [];
   private rightAilerons: THREE.Object3D[] = [];
@@ -101,9 +107,12 @@ export class AircraftMesh {
 
   public rebuild(design: AircraftDesign): void {
     this.design = sanitizeAircraftDesign(design);
+    const generation = ++this.rebuildGeneration;
     this.clearRootMeshes();
+    this.isGltfVisual = false;
 
     this.propRefs = [];
+    this.gltfPropellers = [];
     this.afterburnerCones = [];
     this.leftAilerons = [];
     this.rightAilerons = [];
@@ -112,7 +121,53 @@ export class AircraftMesh {
     this.elevators = [];
     this.rudders = [];
     this.ruddervators = [];
+    this.accentMaterials = [];
 
+    const tips = computeWingtipPositions(this.design);
+    this.leftTipLocal.set(tips.left.x, tips.left.y, tips.left.z);
+    this.rightTipLocal.set(tips.right.x, tips.right.y, tips.right.z);
+
+    // Always build procedural geometry immediately (instant fallback while a GLTF loads or fails)
+    this.buildProceduralMesh();
+
+    if (this.design.visual?.type === 'gltf' && this.design.visual.modelUrl) {
+      const targetAccent = this.design.colors.accent;
+      loadGltfAircraft(this.design.visual)
+        .then((loaded) => {
+          if (this.disposed || generation !== this.rebuildGeneration) {
+            this.disposeObjectMaterials(loaded.group);
+            return;
+          }
+          this.clearRootMeshes();
+          this.isGltfVisual = true;
+          this.propRefs = [];
+          this.ruddervators = [];
+          this.gltfPropellers = loaded.bindings.propellers;
+          this.leftAilerons = loaded.bindings.leftAilerons;
+          this.rightAilerons = loaded.bindings.rightAilerons;
+          this.leftFlaps = loaded.bindings.leftFlaps;
+          this.rightFlaps = loaded.bindings.rightFlaps;
+          this.elevators = loaded.bindings.elevators;
+          this.rudders = loaded.bindings.rudders;
+          this.afterburnerCones = loaded.bindings.afterburners;
+          this.accentMaterials = loaded.bindings.accentMaterials;
+          for (const mat of this.accentMaterials) {
+            mat.color.set(targetAccent);
+          }
+          this.root.add(loaded.group);
+        })
+        .catch((err) => {
+          if (!this.disposed && generation === this.rebuildGeneration) {
+            console.warn(
+              `[AircraftMesh] Failed to load GLTF model "${this.design.visual?.type === 'gltf' ? this.design.visual.modelUrl : ''}", keeping procedural fallback.`,
+              err
+            );
+          }
+        });
+    }
+  }
+
+  private buildProceduralMesh(): void {
     const { airframe, colors, flight } = this.design;
     const isJet = airframe.engineType === 'jet_single' || airframe.engineType === 'jet_twin';
 
@@ -128,7 +183,7 @@ export class AircraftMesh {
       roughness: 0.38,
       metalness: 0.18,
     });
-    this.accentMat = accentMat;
+    this.accentMaterials = [accentMat];
 
     const secondaryMat = new THREE.MeshStandardMaterial({
       color: colors.secondary,
@@ -381,7 +436,7 @@ export class AircraftMesh {
         this.root.add(wingPivot);
       }
 
-      if (isPrimaryTips) {
+      if (isPrimaryTips && !this.design.attachments?.wingtipLeft && !this.design.attachments?.wingtipRight) {
         const trailZ = tipZ + chord * 0.42;
         this.leftTipLocal.set(-tipX, tipY + 0.03, trailZ);
         this.rightTipLocal.set(tipX, tipY + 0.03, trailZ);
@@ -709,7 +764,9 @@ export class AircraftMesh {
       ...this.design,
       colors: { ...this.design.colors, accent: hex },
     };
-    this.accentMat?.color.set(hex);
+    for (const mat of this.accentMaterials) {
+      mat.color.set(hex);
+    }
   }
 
   public shiftTrails(dx: number, dz: number): void {
@@ -743,17 +800,35 @@ export class AircraftMesh {
       state.quaternion.w
     );
 
-    // Control surface deflections
+    // Control surface deflections (preserve GLTF base rotations if present)
     const ailAngle = surfaces.aileron * 0.42;
-    for (const a of this.leftAilerons) a.rotation.x = ailAngle;
-    for (const a of this.rightAilerons) a.rotation.x = -ailAngle;
+    for (const a of this.leftAilerons) {
+      const base = a.userData.baseRotation?.x ?? 0;
+      a.rotation.x = base + ailAngle;
+    }
+    for (const a of this.rightAilerons) {
+      const base = a.userData.baseRotation?.x ?? 0;
+      a.rotation.x = base - ailAngle;
+    }
 
     const flapAngle = -surfaces.flaps * 0.58;
-    for (const f of this.leftFlaps) f.rotation.x = flapAngle;
-    for (const f of this.rightFlaps) f.rotation.x = flapAngle;
+    for (const f of this.leftFlaps) {
+      const base = f.userData.baseRotation?.x ?? 0;
+      f.rotation.x = base + flapAngle;
+    }
+    for (const f of this.rightFlaps) {
+      const base = f.userData.baseRotation?.x ?? 0;
+      f.rotation.x = base + flapAngle;
+    }
 
-    for (const e of this.elevators) e.rotation.x = -surfaces.elevator * 0.42;
-    for (const r of this.rudders) r.rotation.y = surfaces.rudder * 0.45;
+    for (const e of this.elevators) {
+      const base = e.userData.baseRotation?.x ?? 0;
+      e.rotation.x = base - surfaces.elevator * 0.42;
+    }
+    for (const r of this.rudders) {
+      const base = r.userData.baseRotation?.y ?? 0;
+      r.rotation.y = base + surfaces.rudder * 0.45;
+    }
     for (const rv of this.ruddervators) {
       rv.hinge.rotation.x = -surfaces.elevator * 0.36 + rv.side * surfaces.rudder * 0.32;
     }
@@ -763,6 +838,10 @@ export class AircraftMesh {
     for (const prop of this.propRefs) {
       prop.group.rotation.z = propAngle;
       (prop.disc.material as THREE.MeshBasicMaterial).opacity = discOpacity;
+    }
+    for (const prop of this.gltfPropellers) {
+      const base = prop.userData.baseRotation?.z ?? 0;
+      prop.rotation.z = base + propAngle;
     }
 
     // Jet afterburner glow scaling with throttle
@@ -819,15 +898,28 @@ export class AircraftMesh {
     this.rightTrailGeo.attributes.position.needsUpdate = true;
   }
 
+  private disposeObjectMaterials(object: THREE.Object3D): void {
+    const mats = new Set<THREE.Material>();
+    object.traverse((obj) => {
+      if (obj instanceof THREE.Mesh) {
+        if (Array.isArray(obj.material)) obj.material.forEach((m) => mats.add(m));
+        else if (obj.material) mats.add(obj.material);
+      }
+    });
+    mats.forEach((m) => m.dispose());
+  }
+
   private clearRootMeshes(): void {
     const geos = new Set<THREE.BufferGeometry>();
     const mats = new Set<THREE.Material>();
 
     this.root.traverse((obj) => {
       if (obj instanceof THREE.Mesh) {
-        geos.add(obj.geometry);
+        if (!this.isGltfVisual) {
+          geos.add(obj.geometry);
+        }
         if (Array.isArray(obj.material)) obj.material.forEach((m) => mats.add(m));
-        else mats.add(obj.material);
+        else if (obj.material) mats.add(obj.material);
       }
     });
 
@@ -839,6 +931,8 @@ export class AircraftMesh {
   }
 
   public dispose(): void {
+    this.disposed = true;
+    this.rebuildGeneration++;
     this.leftTrailGeo.dispose();
     this.rightTrailGeo.dispose();
     this.leftTrailMat.dispose();

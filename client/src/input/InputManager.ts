@@ -14,9 +14,9 @@ export interface InputCallbacks {
   onCycleCamera: () => void;
   onResetRunway: () => void;
   onResetAirStart: () => void;
-  onToggleHelp: () => void;
+  onCycleHudMode: () => void;
+  onToggleMenu: () => void;
   onOpenChat?: () => void;
-  onToggleEditor?: () => void;
   isBlocked?: () => boolean;
 }
 
@@ -39,11 +39,27 @@ export class InputManager {
   }
 
   private readonly onKeyDown = (e: KeyboardEvent) => {
-    if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement || e.target instanceof HTMLSelectElement) return;
+    if (
+      e.target instanceof HTMLInputElement ||
+      e.target instanceof HTMLTextAreaElement ||
+      e.target instanceof HTMLSelectElement
+    ) {
+      return;
+    }
+
+    const code = e.code;
+
+    // Escape toggles pause menu even while flight controls are blocked by the open menu
+    if (code === 'Escape' && !e.repeat) {
+      e.preventDefault();
+      this.keys.clear();
+      this.callbacks.onToggleMenu();
+      return;
+    }
+
     if (this.callbacks.isBlocked?.()) {
       return;
     }
-    const code = e.code;
 
     if (code === 'Enter' && !e.repeat && this.callbacks.onOpenChat) {
       e.preventDefault();
@@ -75,9 +91,7 @@ export class InputManager {
       } else if (code === 'KeyT') {
         this.callbacks.onResetAirStart();
       } else if (code === 'KeyH') {
-        this.callbacks.onToggleHelp();
-      } else if (code === 'KeyG' && this.callbacks.onToggleEditor) {
-        this.callbacks.onToggleEditor();
+        this.callbacks.onCycleHudMode();
       }
     }
 

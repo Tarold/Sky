@@ -168,6 +168,39 @@ export interface AircraftFlightConfig {
   yawAuthority: number;
 }
 
+export interface AircraftNodeBindings {
+  propeller?: string | string[];
+  aileronLeft?: string | string[];
+  aileronRight?: string | string[];
+  flapLeft?: string | string[];
+  flapRight?: string | string[];
+  elevator?: string | string[];
+  rudder?: string | string[];
+  afterburner?: string | string[];
+  liveryAccentMaterial?: string | string[];
+}
+
+export interface ProceduralAircraftVisual {
+  type: 'procedural';
+}
+
+export interface GltfAircraftVisual {
+  type: 'gltf';
+  modelUrl: string;
+  scale?: number | Vec3;
+  offset?: Vec3;
+  rotationDeg?: Vec3;
+  nodes?: AircraftNodeBindings;
+}
+
+export type AircraftVisualConfig = ProceduralAircraftVisual | GltfAircraftVisual;
+
+export interface AircraftAttachments {
+  cockpitEyeOffset?: Vec3;
+  wingtipLeft?: Vec3;
+  wingtipRight?: Vec3;
+}
+
 export interface AircraftDesign {
   id: string;
   name: string;
@@ -176,6 +209,8 @@ export interface AircraftDesign {
   airframe: AircraftAirframe;
   flight: AircraftFlightConfig;
   customParts: CustomAircraftPart[];
+  visual?: AircraftVisualConfig;
+  attachments?: AircraftAttachments;
 }
 
 export type IslandBiome = 'hub' | 'volcano' | 'lighthouse' | 'atoll';
@@ -238,7 +273,7 @@ export interface RemotePlayerInfo {
   sessionId: string;
   nickname: string;
   color: string;
-  aircraftDesign?: string;
+  aircraftId: string;
   isGrounded: boolean;
   isCrashed: boolean;
   nearestIsland: string;

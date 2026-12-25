@@ -6,8 +6,7 @@ import {
   MAX_CHAT_LENGTH,
   MAX_NICKNAME_LENGTH,
   MIN_ALLOWED_ALTITUDE_M,
-  parseAircraftDesignJson,
-  serializeAircraftDesign,
+  sanitizeAircraftId as sanitizeSharedAircraftId,
 } from '@sky/shared';
 
 export interface AircraftSnapshot {
@@ -89,10 +88,8 @@ export function sanitizeChatText(raw: unknown): string | null {
   return cleaned.length > 0 ? cleaned : null;
 }
 
-export function sanitizeAircraftDesignJson(raw: unknown): string {
-  const parsed = parseAircraftDesignJson(raw);
-  if (!parsed) return '';
-  return serializeAircraftDesign(parsed);
+export function sanitizeAircraftId(raw: unknown): string {
+  return sanitizeSharedAircraftId(raw);
 }
 
 const REQUIRED_NUMERIC_FIELDS = [

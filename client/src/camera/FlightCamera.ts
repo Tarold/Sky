@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import type { AircraftAirframe, CameraMode } from '@sky/shared';
+import { computeCockpitEyeOffset, type AircraftDesign, type CameraMode } from '@sky/shared';
 
 function clamp(v: number, min: number, max: number): number {
   return Math.max(min, Math.min(max, v));
@@ -64,15 +64,12 @@ export class FlightCamera {
     window.addEventListener('pointerup', this.handlePointerUp);
   }
 
-  public setAircraftDimensions(airframe: AircraftAirframe): void {
-    const scale = clamp(airframe.wingspan / 11.0, 0.85, 1.85);
+  public setAircraftDesign(design: AircraftDesign): void {
+    const scale = clamp(design.airframe.wingspan / 11.0, 0.85, 1.85);
     this.chaseScale = scale;
     this.orbitDist = 17 * scale;
-    this.cockpitEyeOffset.set(
-      0,
-      Math.max(0.55, airframe.fuselageHeight * 0.68),
-      -airframe.fuselageLength * 0.09
-    );
+    const eye = computeCockpitEyeOffset(design);
+    this.cockpitEyeOffset.set(eye.x, eye.y, eye.z);
   }
 
   public shiftOrigin(dx: number, dz: number): void {

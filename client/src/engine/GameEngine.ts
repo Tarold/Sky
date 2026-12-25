@@ -5,7 +5,6 @@ import {
   WORLD_ISLANDS,
   aircraftDesignToSpec,
   cloneAircraftDesign,
-  serializeAircraftDesign,
   type AircraftDesign,
   type SpawnAtPayload,
 } from '@sky/shared';
@@ -167,7 +166,7 @@ export class GameEngine {
     scene.add(aircraft.root);
     scene.add(aircraft.trailGroup);
     this.aircraft = aircraft;
-    flightCamera.setAircraftDimensions(activeDesign.airframe);
+    flightCamera.setAircraftDesign(activeDesign);
 
     // Remote multiplayer aircraft manager & Colyseus client
     const remoteAircraft = new RemoteAircraftManager(scene);
@@ -193,10 +192,11 @@ export class GameEngine {
       onCycleCamera: () => this.cycleCamera(),
       onResetRunway: () => this.resetToRunway(),
       onResetAirStart: () => this.resetToAirStart(),
-      onToggleHelp: () => useFlightStore.getState().toggleShowControls(),
+      onCycleHudMode: () => useFlightStore.getState().cycleHudMode(),
+      onToggleMenu: () => useFlightStore.getState().toggleMenuOpen(),
       onOpenChat: () => useMultiplayerStore.getState().setChatOpen(true),
-      onToggleEditor: () => useAircraftStore.getState().toggleEditor(),
-      isBlocked: () => useAircraftStore.getState().editorOpen,
+      isBlocked: () =>
+        useFlightStore.getState().menuOpen || useMultiplayerStore.getState().chatOpen,
     });
     this.input = input;
 
@@ -221,9 +221,8 @@ export class GameEngine {
       updateProfile: (nickname, color) => {
         const cleanName = nickname.trim().slice(0, 18) || useMultiplayerStore.getState().nickname;
         this.aircraft?.setAccentColor(color);
-        const currentDesign = this.aircraft?.getDesign();
-        const designJson = currentDesign ? serializeAircraftDesign(currentDesign) : undefined;
-        this.multiplayer?.updateProfile(cleanName, color, designJson);
+        const aircraftId = useAircraftStore.getState().activeAircraftId;
+        this.multiplayer?.updateProfile(cleanName, color, aircraftId);
       },
     });
 
@@ -337,14 +336,10 @@ export class GameEngine {
     this.aircraft.rebuild(design);
     this.aircraft.resetTrails();
     this.physics.setAircraftSpec(aircraftDesignToSpec(design), true);
-    this.flightCamera.setAircraftDimensions(design.airframe);
+    this.flightCamera.setAircraftDesign(design);
 
     const mp = useMultiplayerStore.getState();
-    this.multiplayer?.updateProfile(
-      mp.nickname,
-      design.colors.accent,
-      serializeAircraftDesign(design)
-    );
+    this.multiplayer?.updateProfile(mp.nickname, design.colors.accent, design.id);
 
     if (options?.resetToRunway) {
       this.resetToRunway();

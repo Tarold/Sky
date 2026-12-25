@@ -4,14 +4,16 @@
   "workspaces": [
     "shared",
     "client",
-    "server"
+    "server",
+    "editor"
   ],
   "scripts": {
     "dev": "node scripts/dev.mjs",
     "dev:client": "npm --workspace=@sky/client run dev",
     "dev:server": "npm --workspace=@sky/server run dev",
-    "build": "npm --workspace=@sky/shared run build && npm --workspace=@sky/client run build && npm --workspace=@sky/server run build",
-    "typecheck": "npm --workspace=@sky/shared run typecheck && npm --workspace=@sky/client run typecheck && npm --workspace=@sky/server run typecheck",
+    "dev:editor": "npm --workspace=@sky/editor run dev",
+    "build": "npm --workspace=@sky/shared run build && npm --workspace=@sky/client run build && npm --workspace=@sky/server run build && npm --workspace=@sky/editor run build",
+    "typecheck": "npm --workspace=@sky/shared run typecheck && npm --workspace=@sky/client run typecheck && npm --workspace=@sky/server run typecheck && npm --workspace=@sky/editor run typecheck",
     "test": "npm --workspace=@sky/client run test && npm --workspace=@sky/server run test"
   }
 }
