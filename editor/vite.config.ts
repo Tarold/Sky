@@ -5,6 +5,7 @@ import tailwindcss from '@tailwindcss/vite';
 
 export default defineConfig({
   plugins: [react(), tailwindcss()],
+  publicDir: fileURLToPath(new URL('../client/public', import.meta.url)),
   resolve: {
     alias: {
       '@client-world': fileURLToPath(new URL('../client/src/world', import.meta.url)),

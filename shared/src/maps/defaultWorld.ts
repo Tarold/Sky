@@ -16,6 +16,14 @@ export const DEFAULT_WORLD_MAP: WorldMapDefinition = {
       seed: 101,
       color: '#38bdf8',
       visual: { type: 'procedural' },
+      treeDensity: 1,
+      treeClearZones: [
+        {
+          id: 'hub-apron-clear',
+          center: { x: 54, y: 12, z: 0 },
+          radius: 105,
+        },
+      ],
       runway: {
         center: { x: 0, y: 12, z: 0 },
         length: 450,
@@ -35,6 +43,7 @@ export const DEFAULT_WORLD_MAP: WorldMapDefinition = {
       seed: 202,
       color: '#f97316',
       visual: { type: 'procedural' },
+      treeDensity: 1,
     },
     {
       id: 'beacon-rock',
@@ -46,6 +55,14 @@ export const DEFAULT_WORLD_MAP: WorldMapDefinition = {
       seed: 303,
       color: '#f43f5e',
       visual: { type: 'procedural' },
+      treeDensity: 1,
+      treeClearZones: [
+        {
+          id: 'beacon-summit-clear',
+          center: { x: -1450, y: 55.05, z: -900 },
+          radius: 32,
+        },
+      ],
     },
     {
       id: 'coral-atoll',
@@ -57,6 +74,7 @@ export const DEFAULT_WORLD_MAP: WorldMapDefinition = {
       seed: 404,
       color: '#2dd4bf',
       visual: { type: 'procedural' },
+      treeDensity: 1,
       runway: {
         center: { x: 1650, y: 5, z: 1350 },
         length: 320,
@@ -68,6 +86,60 @@ export const DEFAULT_WORLD_MAP: WorldMapDefinition = {
     },
   ],
   props: [
+    {
+      id: 'hub-terminal',
+      assetId: 'airport-terminal',
+      islandId: 'horizon-hub',
+      position: { x: 54, y: 11.6, z: -72 },
+      rotationDeg: { x: 0, y: -90, z: 0 },
+      scale: { x: 1, y: 1, z: 1 },
+      collidable: true,
+    },
+    {
+      id: 'hub-control-tower',
+      assetId: 'control-tower',
+      islandId: 'horizon-hub',
+      position: { x: 44, y: 11.5, z: -25 },
+      rotationDeg: { x: 0, y: 0, z: 0 },
+      scale: { x: 1, y: 1, z: 1 },
+      collidable: true,
+    },
+    {
+      id: 'hub-hangar-1',
+      assetId: 'hangar-arch',
+      islandId: 'horizon-hub',
+      position: { x: 50, y: 11.6, z: 24 },
+      rotationDeg: { x: 0, y: -90, z: 0 },
+      scale: { x: 1, y: 1, z: 1 },
+      collidable: true,
+    },
+    {
+      id: 'hub-hangar-2',
+      assetId: 'hangar-arch',
+      islandId: 'horizon-hub',
+      position: { x: 50, y: 11.6, z: 62 },
+      rotationDeg: { x: 0, y: -90, z: 0 },
+      scale: { x: 1, y: 1, z: 1 },
+      collidable: true,
+    },
+    {
+      id: 'hub-fuel-depot',
+      assetId: 'fuel-depot',
+      islandId: 'horizon-hub',
+      position: { x: 50, y: 11.6, z: 96 },
+      rotationDeg: { x: 0, y: 0, z: 0 },
+      scale: { x: 1, y: 1, z: 1 },
+      collidable: true,
+    },
+    {
+      id: 'beacon-rock-lighthouse',
+      assetId: 'lighthouse',
+      islandId: 'beacon-rock',
+      position: { x: -1450, y: 54.05, z: -900 },
+      rotationDeg: { x: 0, y: 0, z: 0 },
+      scale: { x: 1, y: 1, z: 1 },
+      collidable: true,
+    },
     {
       id: 'hub-windsock',
       assetId: 'windsock',

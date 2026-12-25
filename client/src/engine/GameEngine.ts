@@ -978,12 +978,13 @@ export class GameEngine {
       this.sunLight.position.copy(this.interpRenderPos).addScaledVector(this.sunDir, 220);
     }
 
-    // Update sky, clouds, ocean shader, and island animations (e.g. lighthouse beam)
+    // Update sky, clouds, ocean shader, island animations, and prop animations (e.g. lighthouse beams)
     skyAndClouds.update(flightCamera.camera.position, frameDt);
     ocean.update(this.simTime, flightCamera.camera.position, this.floatingOrigin.offset);
     for (const island of this.islands) {
       island.update(frameDt);
     }
+    this.builtProps?.update(frameDt);
 
     // Update procedural audio
     if (dockPhase === 'docked') {

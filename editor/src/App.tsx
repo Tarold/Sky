@@ -21,7 +21,9 @@ import {
   type StudioGltfAsset,
 } from './scene/GltfStudioInspector';
 import type { OverlayVisibility } from './scene/StudioDebugOverlays';
+import { WorldStudio } from './world/WorldStudio';
 
+type StudioMode = 'aircraft' | 'world';
 type StudioTab = 'visual' | 'physics' | 'export';
 
 interface SliderRowProps {
@@ -96,6 +98,7 @@ function Vec3Inputs({ label, value, step = 0.1, onChange }: Vec3InputsProps) {
 }
 
 export function App() {
+  const [studioMode, setStudioMode] = useState<StudioMode>('aircraft');
   const [design, setDesign] = useState<AircraftDesign>(() =>
     cloneAircraftDesign(BUILTIN_AIRCRAFT_DESIGNS[0])
   );
@@ -210,6 +213,37 @@ export function App() {
   const computedTips = computeWingtipPositions(design);
   const computedEye = computeCockpitEyeOffset(design);
 
+  const modeSwitcher = (
+    <div className="flex items-center rounded border border-white/15 bg-slate-950 p-0.5 font-mono text-[10px] font-bold tracking-wider">
+      <button
+        type="button"
+        onClick={() => setStudioMode('aircraft')}
+        className={`cursor-pointer rounded px-2.5 py-1 transition ${
+          studioMode === 'aircraft'
+            ? 'bg-sky-500/25 text-sky-200'
+            : 'text-white/50 hover:text-white/85'
+        }`}
+      >
+        AIRCRAFT
+      </button>
+      <button
+        type="button"
+        onClick={() => setStudioMode('world')}
+        className={`cursor-pointer rounded px-2.5 py-1 transition ${
+          studioMode === 'world'
+            ? 'bg-amber-400/25 text-amber-200'
+            : 'text-white/50 hover:text-white/85'
+        }`}
+      >
+        WORLD
+      </button>
+    </div>
+  );
+
+  if (studioMode === 'world') {
+    return <WorldStudio modeSwitcher={modeSwitcher} />;
+  }
+
   return (
     <div className="flex h-screen w-screen flex-col overflow-hidden bg-slate-950 text-white">
       {/* Hidden file inputs */}
@@ -239,6 +273,7 @@ export function App() {
       {/* Top Studio Bar */}
       <header className="flex h-12 shrink-0 items-center justify-between gap-4 border-b border-white/10 bg-slate-900 px-4">
         <div className="flex items-center gap-4">
+          {modeSwitcher}
           <div className="font-mono text-xs font-bold tracking-widest text-white">
             HORIZON SKY <span className="text-sky-400">AIRCRAFT STUDIO</span>
           </div>

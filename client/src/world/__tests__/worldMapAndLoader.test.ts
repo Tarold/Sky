@@ -257,18 +257,84 @@ describe('WorldMap schema & GltfWorldLoader', () => {
     built.dispose();
   });
 
-  it('parses the generated beacon-pylon.glb binary asset and extracts Pylon_collider', async () => {
-    const glbPath = path.join(MODELS_DIR, 'beacon-pylon.glb');
-    const fileBuf = fs.readFileSync(glbPath);
-    const arrayBuf = fileBuf.buffer.slice(fileBuf.byteOffset, fileBuf.byteOffset + fileBuf.byteLength);
+  it('parses the generated beacon-pylon.glb, lighthouse.glb, and airport-terminal.glb assets', async () => {
+    const readGlb = (name: string) => {
+      const fileBuf = fs.readFileSync(path.join(MODELS_DIR, name));
+      return fileBuf.buffer.slice(fileBuf.byteOffset, fileBuf.byteOffset + fileBuf.byteLength);
+    };
 
-    const scene = await parseGltfWorldArrayBuffer(arrayBuf);
-    const extracted = extractWorldGltfScene(scene, { colliderMode: 'named_collider' });
+    const pylonExtracted = extractWorldGltfScene(
+      await parseGltfWorldArrayBuffer(readGlb('beacon-pylon.glb')),
+      { colliderMode: 'named_collider' }
+    );
+    expect(pylonExtracted.visualMeshCount).toBe(4);
+    expect(pylonExtracted.colliderMeshNames).toEqual(['Pylon_collider']);
+    expect(pylonExtracted.collider).not.toBeNull();
+    expect(pylonExtracted.collider!.vertices.length).toBeGreaterThanOrEqual(72);
+    expect(pylonExtracted.collider!.indices.length).toBe(36);
 
-    expect(extracted.visualMeshCount).toBe(4);
-    expect(extracted.colliderMeshNames).toEqual(['Pylon_collider']);
-    expect(extracted.collider).not.toBeNull();
-    expect(extracted.collider!.vertices.length).toBeGreaterThanOrEqual(72);
-    expect(extracted.collider!.indices.length).toBe(36);
+    const lhExtracted = extractWorldGltfScene(
+      await parseGltfWorldArrayBuffer(readGlb('lighthouse.glb')),
+      { colliderMode: 'named_collider' }
+    );
+    expect(lhExtracted.colliderMeshNames).toEqual(['Lighthouse_collider']);
+    expect(lhExtracted.collider).not.toBeNull();
+
+    const termExtracted = extractWorldGltfScene(
+      await parseGltfWorldArrayBuffer(readGlb('airport-terminal.glb')),
+      { colliderMode: 'named_collider' }
+    );
+    expect(termExtracted.colliderMeshNames).toEqual(['Terminal_collider']);
+    expect(termExtracted.collider).not.toBeNull();
+
+    // Verify expanded 10-model catalog & movable landmark defaults
+    const ids = WORLD_PROP_CATALOG.map((a) => a.id);
+    for (const expected of [
+      'airport-terminal',
+      'control-tower',
+      'hangar-arch',
+      'fuel-depot',
+      'windsock',
+      'lighthouse',
+      'beacon-pylon',
+      'radar-dish',
+      'race-pylon',
+      'dock-pier',
+    ]) {
+      expect(ids).toContain(expected);
+    }
+    const propIds = DEFAULT_WORLD_MAP.props.map((p) => p.id);
+    expect(propIds).toContain('hub-terminal');
+    expect(propIds).toContain('hub-control-tower');
+    expect(propIds).toContain('hub-hangar-1');
+    expect(propIds).toContain('beacon-rock-lighthouse');
+
+    // Verify treeDensity & treeClearZones sanitization
+    const sanitized = sanitizeWorldMap({
+      id: 'tree-test',
+      islands: [
+        {
+          id: 'isle-1',
+          name: 'Forest',
+          biome: 'hub',
+          position: { x: 0, y: 0, z: 0 },
+          radius: 300,
+          peakHeight: 40,
+          seed: 10,
+          color: '#22c55e',
+          treeDensity: 99,
+          treeClearZones: [
+            { id: 'z1', center: { x: 10, y: 12, z: 20 }, radius: 1 },
+            { id: 'z1', center: { x: -10, y: 12, z: -20 }, radius: 99999 },
+          ],
+        },
+      ],
+      props: [],
+    });
+    expect(sanitized.islands[0].treeDensity).toBe(4);
+    expect(sanitized.islands[0].treeClearZones).toHaveLength(2);
+    expect(sanitized.islands[0].treeClearZones![0].radius).toBe(5);
+    expect(sanitized.islands[0].treeClearZones![1].id).toBe('z1-2');
+    expect(sanitized.islands[0].treeClearZones![1].radius).toBe(2000);
   });
 });

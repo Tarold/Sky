@@ -26,7 +26,34 @@ export interface ExtractedWorldScene {
 export interface BuiltWorldProps {
   group: THREE.Group;
   colliders: IslandColliderData[];
+  update: (dt: number) => void;
   dispose: () => void;
+}
+
+/**
+ * Builds the translucent rotating double-cone beacon beam for lighthouse props.
+ */
+export function createLighthouseBeamGroup(): THREE.Group {
+  const beamGroup = new THREE.Group();
+  beamGroup.name = 'LighthouseBeamGroup';
+  beamGroup.position.y = 38.2;
+
+  const beamGeom = new THREE.ConeGeometry(16, 140, 12, 1, true);
+  beamGeom.rotateZ(Math.PI / 2);
+  beamGeom.translate(70, 0, 0);
+  const beamMat = new THREE.MeshBasicMaterial({
+    color: '#fef08a',
+    transparent: true,
+    opacity: 0.14,
+    side: THREE.DoubleSide,
+    depthWrite: false,
+  });
+
+  const beam1 = new THREE.Mesh(beamGeom, beamMat);
+  const beam2 = new THREE.Mesh(beamGeom, beamMat);
+  beam2.rotation.y = Math.PI;
+  beamGroup.add(beam1, beam2);
+  return beamGroup;
 }
 
 const modelCache = new Map<string, Promise<THREE.Group>>();
@@ -315,6 +342,7 @@ export function buildInstancedPropGroupFromTemplates(
   const root = new THREE.Group();
   root.name = 'WorldPropsInstancedGroup';
   const colliders: IslandColliderData[] = [];
+  const rotatingBeams: THREE.Group[] = [];
   const disposableMaterials = new Set<THREE.Material>();
   const disposableGeometries = new Set<THREE.BufferGeometry>();
 
@@ -424,11 +452,40 @@ export function buildInstancedPropGroupFromTemplates(
         indices: baked.indices,
       });
     }
+
+    // Attach rotating beacon beams for lighthouse placements
+    for (const p of groupPlacements) {
+      if (p.assetId !== 'lighthouse') continue;
+      const beamWrapper = new THREE.Group();
+      beamWrapper.position.set(p.position.x, p.position.y, p.position.z);
+      beamWrapper.rotation.set(
+        p.rotationDeg.x * DEG2RAD,
+        p.rotationDeg.y * DEG2RAD,
+        p.rotationDeg.z * DEG2RAD
+      );
+      beamWrapper.scale.set(p.scale.x, p.scale.y, p.scale.z);
+      const beam = createLighthouseBeamGroup();
+      beam.traverse((obj) => {
+        if (obj instanceof THREE.Mesh) {
+          disposableGeometries.add(obj.geometry);
+          if (Array.isArray(obj.material)) obj.material.forEach((m) => disposableMaterials.add(m));
+          else if (obj.material) disposableMaterials.add(obj.material);
+        }
+      });
+      beamWrapper.add(beam);
+      root.add(beamWrapper);
+      rotatingBeams.push(beam);
+    }
   }
 
   return {
     group: root,
     colliders,
+    update: (dt: number) => {
+      for (const beam of rotatingBeams) {
+        beam.rotation.y += dt * 0.9;
+      }
+    },
     dispose: () => {
       for (const g of disposableGeometries) g.dispose();
       for (const m of disposableMaterials) m.dispose();

@@ -8,7 +8,7 @@ import {
   type WorldMapDefinition,
 } from '@sky/shared';
 
-const CUSTOM_WORLD_MAP_KEY = 'sky_custom_world_map_v1';
+const CUSTOM_WORLD_MAP_KEY = 'sky_custom_world_map_v2';
 
 function loadInitialWorldMap(): {
   activeMap: WorldMapDefinition;

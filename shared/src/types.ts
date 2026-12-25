@@ -246,6 +246,14 @@ export interface GltfIslandVisual {
 
 export type IslandVisualConfig = ProceduralIslandVisual | GltfIslandVisual;
 
+export interface TreeClearZone {
+  id: string;
+  /** World-space center (X/Z used for horizontal circular exclusion) */
+  center: Vec3;
+  /** Exclusion radius in meters */
+  radius: number;
+}
+
 export interface IslandDefinition {
   id: string;
   name: string;
@@ -257,8 +265,12 @@ export interface IslandDefinition {
   color: string;
   runway?: RunwayDefinition;
   visual?: IslandVisualConfig;
-  /** When false, skips auto-generated procedural trees and biome buildings (default true) */
+  /** When false, skips auto-generated procedural trees and biome details (default true) */
   proceduralDetails?: boolean;
+  /** Multiplier for procedural tree count on this island (0 = none, 1 = default, up to 4) */
+  treeDensity?: number;
+  /** Circular zones on this island where procedural trees will not spawn */
+  treeClearZones?: TreeClearZone[];
 }
 
 export interface IslandColliderData {

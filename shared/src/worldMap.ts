@@ -5,6 +5,7 @@ import type {
   IslandDefinition,
   IslandVisualConfig,
   RunwayDefinition,
+  TreeClearZone,
   Vec3,
   WorldColliderMode,
 } from './types';
@@ -74,10 +75,19 @@ export interface WorldMapDefinition {
 
 export const WORLD_PROP_CATALOG: WorldPropAsset[] = [
   {
-    id: 'beacon-pylon',
-    name: 'Beacon Pylon',
-    category: 'navigation',
-    modelUrl: '/world/models/beacon-pylon.glb',
+    id: 'airport-terminal',
+    name: 'Airport Terminal',
+    category: 'airport',
+    modelUrl: '/world/models/airport-terminal.glb',
+    defaultScale: { x: 1, y: 1, z: 1 },
+    collidable: true,
+    colliderMode: 'named_collider',
+  },
+  {
+    id: 'control-tower',
+    name: 'Control Tower',
+    category: 'airport',
+    modelUrl: '/world/models/control-tower.glb',
     defaultScale: { x: 1, y: 1, z: 1 },
     collidable: true,
     colliderMode: 'named_collider',
@@ -92,6 +102,15 @@ export const WORLD_PROP_CATALOG: WorldPropAsset[] = [
     colliderMode: 'named_collider',
   },
   {
+    id: 'fuel-depot',
+    name: 'Fuel Tank Depot',
+    category: 'airport',
+    modelUrl: '/world/models/fuel-depot.glb',
+    defaultScale: { x: 1, y: 1, z: 1 },
+    collidable: true,
+    colliderMode: 'named_collider',
+  },
+  {
     id: 'windsock',
     name: 'Airfield Windsock',
     category: 'airport',
@@ -100,10 +119,56 @@ export const WORLD_PROP_CATALOG: WorldPropAsset[] = [
     collidable: false,
     colliderMode: 'none',
   },
+  {
+    id: 'lighthouse',
+    name: 'Coastal Lighthouse',
+    category: 'navigation',
+    modelUrl: '/world/models/lighthouse.glb',
+    defaultScale: { x: 1, y: 1, z: 1 },
+    collidable: true,
+    colliderMode: 'named_collider',
+  },
+  {
+    id: 'beacon-pylon',
+    name: 'Beacon Pylon',
+    category: 'navigation',
+    modelUrl: '/world/models/beacon-pylon.glb',
+    defaultScale: { x: 1, y: 1, z: 1 },
+    collidable: true,
+    colliderMode: 'named_collider',
+  },
+  {
+    id: 'radar-dish',
+    name: 'Radar Dish Tower',
+    category: 'navigation',
+    modelUrl: '/world/models/radar-dish.glb',
+    defaultScale: { x: 1, y: 1, z: 1 },
+    collidable: true,
+    colliderMode: 'named_collider',
+  },
+  {
+    id: 'race-pylon',
+    name: 'Air Race Pylon',
+    category: 'race',
+    modelUrl: '/world/models/race-pylon.glb',
+    defaultScale: { x: 1, y: 1, z: 1 },
+    collidable: true,
+    colliderMode: 'named_collider',
+  },
+  {
+    id: 'dock-pier',
+    name: 'Wooden Seaplane Pier',
+    category: 'building',
+    modelUrl: '/world/models/dock-pier.glb',
+    defaultScale: { x: 1, y: 1, z: 1 },
+    collidable: true,
+    colliderMode: 'named_collider',
+  },
 ];
 
 export const MAX_WORLD_ISLANDS = 64;
 export const MAX_WORLD_PROPS = 1024;
+export const MAX_TREE_CLEAR_ZONES_PER_ISLAND = 32;
 export const MAX_WORLD_POIS = 128;
 export const MAX_WORLD_RACE_COURSES = 32;
 export const MAX_WORLD_RACE_CHECKPOINTS = 64;
@@ -234,6 +299,15 @@ export function cloneIslandDefinition(island: IslandDefinition): IslandDefinitio
         }
       : {}),
     ...(island.visual ? { visual: cloneIslandVisual(island.visual) } : {}),
+    ...(island.treeClearZones
+      ? {
+          treeClearZones: island.treeClearZones.map((z) => ({
+            id: z.id,
+            center: { ...z.center },
+            radius: z.radius,
+          })),
+        }
+      : {}),
   };
 }
 
@@ -335,6 +409,22 @@ export function sanitizeIslandDefinition(
   const runway = sanitizeRunway(r.runway);
   const visual = sanitizeIslandVisual(r.visual);
 
+  const treeClearZones: TreeClearZone[] = [];
+  if (Array.isArray(r.treeClearZones)) {
+    const usedZoneIds = new Set<string>();
+    for (let i = 0; i < Math.min(r.treeClearZones.length, MAX_TREE_CLEAR_ZONES_PER_ISLAND); i++) {
+      const zr = r.treeClearZones[i];
+      if (!zr || typeof zr !== 'object' || Array.isArray(zr)) continue;
+      const zObj = zr as Record<string, unknown>;
+      const zId = ensureUniqueId(sanitizeId(zObj.id, `clear-${i + 1}`), usedZoneIds);
+      treeClearZones.push({
+        id: zId,
+        center: sanitizeVec3(zObj.center, position, -50000, 50000, -500, 5000),
+        radius: clampNum(zObj.radius, 50, 5, 2000),
+      });
+    }
+  }
+
   const island: IslandDefinition = {
     id,
     name,
@@ -349,6 +439,10 @@ export function sanitizeIslandDefinition(
     ...(typeof r.proceduralDetails === 'boolean'
       ? { proceduralDetails: r.proceduralDetails }
       : {}),
+    ...(typeof r.treeDensity === 'number'
+      ? { treeDensity: clampNum(r.treeDensity, 1, 0, 4) }
+      : {}),
+    ...(treeClearZones.length > 0 ? { treeClearZones } : {}),
   };
   return island;
 }

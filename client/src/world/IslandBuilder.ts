@@ -254,6 +254,8 @@ function buildTerrainGeometry(
 
 function createRunwayMesh(rw: RunwayDefinition, islandPos: { x: number; z: number }): THREE.Group {
   const g = new THREE.Group();
+  g.name = 'RunwayGroup';
+  g.userData.isRunway = true;
   g.position.set(rw.center.x - islandPos.x, rw.elevation, rw.center.z - islandPos.z);
   g.rotation.y = -rw.headingRad;
 
@@ -308,6 +310,9 @@ function createRunwayMesh(rw: RunwayDefinition, islandPos: { x: number; z: numbe
 }
 
 function addTrees(def: IslandDefinition, target: THREE.Group): void {
+  const density = def.treeDensity ?? 1.0;
+  if (density <= 0.001) return;
+
   const trunkMat = new THREE.MeshStandardMaterial({ color: '#785032', flatShading: true });
   const pineMat = new THREE.MeshStandardMaterial({ color: '#2d7a47', flatShading: true });
   const palmMat = new THREE.MeshStandardMaterial({ color: '#46a34f', flatShading: true });
@@ -322,11 +327,18 @@ function addTrees(def: IslandDefinition, target: THREE.Group): void {
     return (seed - 1) / 2147483646;
   };
 
-  const count = def.biome === 'volcano' ? 35 : def.biome === 'lighthouse' ? 22 : 55;
+  const baseCount = def.biome === 'volcano' ? 35 : def.biome === 'lighthouse' ? 22 : 55;
+  const count = Math.round(baseCount * density);
 
   for (let i = 0; i < count; i++) {
-    const angle = rng() * Math.PI * 2;
-    const r = (0.25 + rng() * 0.62) * def.radius;
+    // Draw all random values up front so editing clear zones never shifts unrelated trees
+    const rAngle = rng();
+    const rDist = rng();
+    const rScale = rng();
+    const rRot = rng();
+
+    const angle = rAngle * Math.PI * 2;
+    const r = (0.25 + rDist * 0.62) * def.radius;
     const lx = Math.cos(angle) * r;
     const lz = Math.sin(angle) * r;
     const y = sampleIslandHeight(def, lx, lz);
@@ -341,8 +353,26 @@ function addTrees(def: IslandDefinition, target: THREE.Group): void {
       }
     }
 
-    const scale = 0.75 + rng() * 0.65;
+    // Exclude trees inside user-defined clear zones
+    if (def.treeClearZones && def.treeClearZones.length > 0) {
+      const wx = def.position.x + lx;
+      const wz = def.position.z + lz;
+      let excluded = false;
+      for (const zone of def.treeClearZones) {
+        const dx = wx - zone.center.x;
+        const dz = wz - zone.center.z;
+        if (dx * dx + dz * dz <= zone.radius * zone.radius) {
+          excluded = true;
+          break;
+        }
+      }
+      if (excluded) continue;
+    }
+
+    const scale = 0.75 + rScale * 0.65;
     const tree = new THREE.Group();
+    tree.name = 'ProceduralTree';
+    tree.userData.isProceduralTree = true;
     const trunk = new THREE.Mesh(trunkGeom, trunkMat);
     trunk.position.y = 3.5;
     tree.add(trunk);
@@ -358,7 +388,7 @@ function addTrees(def: IslandDefinition, target: THREE.Group): void {
 
     tree.position.set(lx, y - 0.4, lz);
     tree.scale.setScalar(scale);
-    tree.rotation.y = rng() * Math.PI * 2;
+    tree.rotation.y = rRot * Math.PI * 2;
     target.add(tree);
   }
 }
@@ -612,15 +642,10 @@ export function buildIsland(
     highGroup.add(createRunwayMesh(def.runway, def.position));
   }
 
-  let rotatingBeam: THREE.Object3D | undefined;
   if (def.proceduralDetails !== false) {
     addTrees(def, highGroup);
-    if (def.biome === 'hub') {
-      addHubBuildings(def, highGroup);
-    } else if (def.biome === 'volcano') {
+    if (def.biome === 'volcano') {
       addVolcanoDetails(def, highGroup);
-    } else if (def.biome === 'lighthouse') {
-      rotatingBeam = addLighthouseDetails(def, highGroup).beam;
     }
   }
 
@@ -655,11 +680,7 @@ export function buildIsland(
         recolorTerrainGeometry(lowDetail.geometry, def, t);
       }
     },
-    update: (dt: number) => {
-      if (rotatingBeam) {
-        rotatingBeam.rotation.y += dt * 0.9;
-      }
-    },
+    update: () => {},
     dispose: () => {
       disposeObjectTree(lod);
     },
