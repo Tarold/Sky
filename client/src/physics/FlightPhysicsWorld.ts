@@ -10,22 +10,16 @@ import type {
   ControlInput,
   ControlSurfaceState,
   FlightTelemetry,
+  IslandColliderData,
   PlayerTransformState,
   Quat,
-  RunwayDefinition,
   SpawnAtPayload,
   Vec3,
 } from '@sky/shared';
 import { computeAeroForcesAndTorques, computeWindVelocity } from './Aerodynamics';
 import { FlyByWireController } from './FlyByWire';
 
-export interface IslandColliderData {
-  id: string;
-  position: Vec3;
-  vertices: Float32Array;
-  indices: Uint32Array;
-  runway?: RunwayDefinition;
-}
+export type { IslandColliderData };
 
 export interface OriginOffset {
   x: number;

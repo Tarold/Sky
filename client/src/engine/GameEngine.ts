@@ -5,11 +5,16 @@ import {
   WORLD_ISLANDS,
   aircraftDesignToSpec,
   cloneAircraftDesign,
+  cloneVisualTheme,
   computeGearRestHeight,
   computeHangarSlotWorldTransform,
   computeMothershipApproachSpawn,
+  computeSunDirection,
+  sanitizeVisualTheme,
   type AircraftDesign,
   type SpawnAtPayload,
+  type ToneMappingMode,
+  type VisualTheme,
 } from '@sky/shared';
 import { FlightPhysicsWorld } from '../physics/FlightPhysicsWorld';
 import { FloatingOrigin } from '../world/FloatingOrigin';
@@ -26,14 +31,26 @@ import { useFlightStore } from '../store/flightStore';
 import { useMultiplayerStore } from '../store/multiplayerStore';
 import { useAircraftStore } from '../store/aircraftStore';
 import { useMothershipStore } from '../store/mothershipStore';
+import { useThemeStore } from '../store/themeStore';
 import { RemoteAircraftManager } from '../network/RemoteAircraftManager';
 import { MultiplayerClient } from '../network/MultiplayerClient';
 import { publishMarkers } from '../network/markerBridge';
 
 const TELEMETRY_INTERVAL_SEC = 0.04; // 25 Hz HUD update rate
-const FOG_COLOR = new THREE.Color('#c2e7ff');
-const FOG_DENSITY = 0.00024;
-const SUN_DIR = new THREE.Vector3(0.55, 0.65, -0.45).normalize();
+
+function toThreeToneMapping(mode: ToneMappingMode): THREE.ToneMapping {
+  switch (mode) {
+    case 'Reinhard':
+      return THREE.ReinhardToneMapping;
+    case 'Neutral':
+      return THREE.NeutralToneMapping;
+    case 'Linear':
+      return THREE.LinearToneMapping;
+    case 'ACESFilmic':
+    default:
+      return THREE.ACESFilmicToneMapping;
+  }
+}
 
 /**
  * Top-level game engine managing Three.js rendering, Rapier.js 120 Hz fixed-timestep
@@ -47,7 +64,10 @@ export class GameEngine {
   private renderer: THREE.WebGLRenderer | null = null;
   private scene: THREE.Scene | null = null;
   private worldRoot: THREE.Group | null = null;
+  private hemiLight: THREE.HemisphereLight | null = null;
   private sunLight: THREE.DirectionalLight | null = null;
+  private activeTheme: VisualTheme = cloneVisualTheme(useThemeStore.getState().activeTheme);
+  private readonly sunDir = new THREE.Vector3();
 
   private physics: FlightPhysicsWorld | null = null;
   private readonly floatingOrigin = new FloatingOrigin();
@@ -107,6 +127,12 @@ export class GameEngine {
     const width = this.container.clientWidth || window.innerWidth;
     const height = this.container.clientHeight || window.innerHeight;
 
+    const initialTheme = cloneVisualTheme(useThemeStore.getState().activeTheme);
+    this.activeTheme = initialTheme;
+    const initialSun = computeSunDirection(initialTheme.lighting);
+    this.sunDir.set(initialSun.x, initialSun.y, initialSun.z).normalize();
+    const fogColor = new THREE.Color(initialTheme.fog.color);
+
     // Renderer
     const renderer = new THREE.WebGLRenderer({
       antialias: true,
@@ -114,8 +140,8 @@ export class GameEngine {
     });
     renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
     renderer.setSize(width, height);
-    renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    renderer.toneMappingExposure = 1.05;
+    renderer.toneMapping = toThreeToneMapping(initialTheme.renderer.toneMapping);
+    renderer.toneMappingExposure = initialTheme.renderer.exposure;
     renderer.shadowMap.enabled = true;
     renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     this.container.appendChild(renderer.domElement);
@@ -123,8 +149,8 @@ export class GameEngine {
 
     // Scene & fog
     const scene = new THREE.Scene();
-    scene.background = FOG_COLOR;
-    scene.fog = new THREE.FogExp2(FOG_COLOR.getHex(), FOG_DENSITY);
+    scene.background = fogColor;
+    scene.fog = new THREE.FogExp2(fogColor.getHex(), initialTheme.fog.density);
     this.scene = scene;
 
     // World root shifted by floating origin
@@ -133,11 +159,19 @@ export class GameEngine {
     this.worldRoot = worldRoot;
 
     // Lighting
-    const hemi = new THREE.HemisphereLight('#c4e8ff', '#2b5e4c', 0.85);
+    const hemi = new THREE.HemisphereLight(
+      initialTheme.lighting.hemiSkyColor,
+      initialTheme.lighting.hemiGroundColor,
+      initialTheme.lighting.hemiIntensity
+    );
     scene.add(hemi);
+    this.hemiLight = hemi;
 
-    const sunLight = new THREE.DirectionalLight('#fff5db', 2.0);
-    sunLight.position.copy(SUN_DIR).multiplyScalar(220);
+    const sunLight = new THREE.DirectionalLight(
+      initialTheme.lighting.sunColor,
+      initialTheme.lighting.sunIntensity
+    );
+    sunLight.position.copy(this.sunDir).multiplyScalar(220);
     sunLight.castShadow = true;
     sunLight.shadow.mapSize.set(2048, 2048);
     sunLight.shadow.camera.near = 20;
@@ -158,13 +192,13 @@ export class GameEngine {
     this.flightCamera = flightCamera;
 
     // Sky & clouds
-    const skyAndClouds = new SkyAndClouds(SUN_DIR);
+    const skyAndClouds = new SkyAndClouds(this.sunDir, initialTheme);
     scene.add(skyAndClouds.skyMesh);
     worldRoot.add(skyAndClouds.cloudGroup);
     this.skyAndClouds = skyAndClouds;
 
     // Endless GLSL ocean
-    const ocean = new Ocean(SUN_DIR, FOG_COLOR, FOG_DENSITY);
+    const ocean = new Ocean(this.sunDir, fogColor, initialTheme.fog.density, initialTheme);
     scene.add(ocean.mesh);
     this.ocean = ocean;
 
@@ -178,13 +212,13 @@ export class GameEngine {
     // Physics world
     const physics = new FlightPhysicsWorld(
       aircraftDesignToSpec(activeDesign),
-      sampleOceanWaveHeight
+      (wx, wz, t) => sampleOceanWaveHeight(wx, wz, t, this.activeTheme.ocean.waveAmplitudeScale)
     );
     this.physics = physics;
 
     // Build stylized archipelago islands (visual LOD + Rapier colliders)
     this.islands = WORLD_ISLANDS.map((def) => {
-      const built = buildIsland(def);
+      const built = buildIsland(def, initialTheme);
       worldRoot.add(built.lod);
       physics.addIslandCollider(built.collider, this.floatingOrigin.offset);
       return built;
@@ -248,6 +282,7 @@ export class GameEngine {
       onResetAirStart: () => this.resetToAirStart(),
       onCycleHudMode: () => useFlightStore.getState().cycleHudMode(),
       onToggleMenu: () => useFlightStore.getState().toggleMenuOpen(),
+      onToggleLookDev: () => useThemeStore.getState().togglePanelOpen(),
       onOpenChat: () => useMultiplayerStore.getState().setChatOpen(true),
       isBlocked: () =>
         useFlightStore.getState().menuOpen || useMultiplayerStore.getState().chatOpen,
@@ -257,6 +292,10 @@ export class GameEngine {
     this.input = input;
 
     // Register UI action callbacks
+    useThemeStore.getState().registerApplyCallback((theme) => {
+      this.applyVisualTheme(theme);
+    });
+
     useAircraftStore.getState().registerApplyCallback((design, options) => {
       this.applyAircraftDesign(design, options);
     });
@@ -561,6 +600,51 @@ export class GameEngine {
     }, 3200);
   }
 
+  public applyVisualTheme(theme: VisualTheme): void {
+    if (this.disposed) return;
+    const clean = sanitizeVisualTheme(theme, this.activeTheme);
+    this.activeTheme = clean;
+    const sun = computeSunDirection(clean.lighting);
+    this.sunDir.set(sun.x, sun.y, sun.z).normalize();
+
+    if (this.renderer) {
+      this.renderer.toneMapping = toThreeToneMapping(clean.renderer.toneMapping);
+      this.renderer.toneMappingExposure = clean.renderer.exposure;
+    }
+
+    if (this.scene) {
+      if (this.scene.background instanceof THREE.Color) {
+        this.scene.background.set(clean.fog.color);
+      } else {
+        this.scene.background = new THREE.Color(clean.fog.color);
+      }
+      if (this.scene.fog instanceof THREE.FogExp2) {
+        this.scene.fog.color.set(clean.fog.color);
+        this.scene.fog.density = clean.fog.density;
+      } else {
+        this.scene.fog = new THREE.FogExp2(clean.fog.color, clean.fog.density);
+      }
+    }
+
+    if (this.hemiLight) {
+      this.hemiLight.color.set(clean.lighting.hemiSkyColor);
+      this.hemiLight.groundColor.set(clean.lighting.hemiGroundColor);
+      this.hemiLight.intensity = clean.lighting.hemiIntensity;
+    }
+
+    if (this.sunLight) {
+      this.sunLight.color.set(clean.lighting.sunColor);
+      this.sunLight.intensity = clean.lighting.sunIntensity;
+      this.sunLight.position.copy(this.sunLight.target.position).addScaledVector(this.sunDir, 220);
+    }
+
+    this.skyAndClouds?.applyTheme(clean, this.sunDir);
+    this.ocean?.applyTheme(clean, this.sunDir);
+    for (const island of this.islands) {
+      island.applyTheme(clean);
+    }
+  }
+
   public toggleFbw(): void {
     if (!this.physics) return;
     this.physics.fbw.enabled = !this.physics.fbw.enabled;
@@ -823,7 +907,7 @@ export class GameEngine {
     // Keep shadow frustum centered near the aircraft
     if (this.sunLight) {
       this.sunLight.target.position.copy(this.interpRenderPos);
-      this.sunLight.position.copy(this.interpRenderPos).addScaledVector(SUN_DIR, 220);
+      this.sunLight.position.copy(this.interpRenderPos).addScaledVector(this.sunDir, 220);
     }
 
     // Update sky, clouds, ocean shader, and island animations (e.g. lighthouse beam)
@@ -870,6 +954,7 @@ export class GameEngine {
       this.toastTimer = null;
     }
     publishMarkers([]);
+    useThemeStore.getState().registerApplyCallback(() => {});
     this.multiplayer?.dispose();
     this.remoteAircraft?.dispose();
     this.input?.dispose();

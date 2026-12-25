@@ -1,12 +1,14 @@
 import { useFlightStore } from '../store/flightStore';
 import { useMultiplayerStore } from '../store/multiplayerStore';
 import { useMothershipStore } from '../store/mothershipStore';
+import { useThemeStore } from '../store/themeStore';
 import { ArtificialHorizon } from './ArtificialHorizon';
 import { CompassBar } from './CompassBar';
 import { MiniRadar } from './MiniRadar';
 import { FriendMarkersOverlay } from './FriendMarkersOverlay';
 import { RadioChat } from './RadioChat';
 import { PauseMenu } from './PauseMenu';
+import { LookDevPanel } from './LookDevPanel';
 import { MothershipHubOverlay } from './MothershipHubOverlay';
 
 export function HudOverlay() {
@@ -30,6 +32,8 @@ export function HudOverlay() {
   const mothershipHeadingDeg = useMothershipStore((s) => s.mothershipHeadingDeg);
   const approach = useMothershipStore((s) => s.approach);
   const mothershipActions = useMothershipStore((s) => s.actions);
+  const lookDevOpen = useThemeStore((s) => s.panelOpen);
+  const toggleLookDev = useThemeStore((s) => s.togglePanelOpen);
 
   const kts = telemetry.airspeedMs * 1.94384;
   const altM = telemetry.altitudeMsl;
@@ -80,6 +84,20 @@ export function HudOverlay() {
               >
                 <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" />
                 ONLINE {onlineCount}
+              </button>
+            )}
+            {hudMode !== 'off' && (
+              <button
+                type="button"
+                onClick={toggleLookDev}
+                className={`hud-text-shadow cursor-pointer border-b font-mono text-[11px] font-semibold tracking-widest transition ${
+                  lookDevOpen
+                    ? 'border-amber-300 text-amber-300'
+                    : 'border-transparent text-white/85 hover:border-amber-300 hover:text-white'
+                }`}
+                title="Toggle LookDev Studio (F8)"
+              >
+                LOOKDEV [F8]
               </button>
             )}
             {hudMode !== 'off' && (
@@ -283,6 +301,7 @@ export function HudOverlay() {
         </div>
       </div>
 
+      <LookDevPanel />
       {menuOpen && <PauseMenu />}
     </>
   );

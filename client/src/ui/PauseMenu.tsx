@@ -3,6 +3,7 @@ import { estimateFlightMetrics } from '@sky/shared';
 import { useFlightStore, type HudMode, type PauseMenuTab } from '../store/flightStore';
 import { useAircraftStore } from '../store/aircraftStore';
 import { useMothershipStore } from '../store/mothershipStore';
+import { useThemeStore } from '../store/themeStore';
 import { MultiplayerPanel } from './MultiplayerPanel';
 
 const TABS: { id: PauseMenuTab; label: string }[] = [
@@ -32,6 +33,7 @@ const KEYBINDS: { action: string; keys: string }[] = [
   { action: 'Air Start', keys: 'T' },
   { action: 'Radio Chat', keys: 'Enter' },
   { action: 'Launch (Hangar)', keys: 'Space' },
+  { action: 'LookDev Studio', keys: 'F8' },
   { action: 'Menu', keys: 'Esc' },
 ];
 
@@ -51,6 +53,7 @@ export function PauseMenu() {
   const activeAircraftId = useAircraftStore((s) => s.activeAircraftId);
   const selectAircraft = useAircraftStore((s) => s.selectAircraft);
   const mothershipActions = useMothershipStore((s) => s.actions);
+  const setLookDevOpen = useThemeStore((s) => s.setPanelOpen);
 
   const metricsMap = useMemo(() => {
     const map = new Map<string, ReturnType<typeof estimateFlightMetrics>>();
@@ -231,6 +234,17 @@ export function PauseMenu() {
                   <span className={invertPitch ? 'font-semibold text-amber-300' : 'text-white/45'}>
                     {invertPitch ? 'ON' : 'OFF'}
                   </span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setLookDevOpen(true);
+                    close();
+                  }}
+                  className="col-span-2 flex cursor-pointer items-center justify-between rounded border border-amber-300/35 bg-amber-400/10 px-3 py-2 transition hover:border-amber-300/60 hover:bg-amber-400/20"
+                >
+                  <span className="text-amber-100">LOOKDEV STUDIO</span>
+                  <span className="font-semibold text-amber-300">OPEN [F8]</span>
                 </button>
               </div>
             </div>

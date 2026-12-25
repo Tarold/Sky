@@ -1,6 +1,12 @@
 import * as THREE from 'three';
-import type { IslandDefinition, RunwayDefinition } from '@sky/shared';
-import type { IslandColliderData } from '../physics/FlightPhysicsWorld';
+import {
+  DEFAULT_VISUAL_THEME,
+  type IslandColliderData,
+  type IslandDefinition,
+  type RunwayDefinition,
+  type VisualTheme,
+  type VisualThemeTerrain,
+} from '@sky/shared';
 
 function hash2D(ix: number, iz: number, seed: number): number {
   let n = ix * 374761393 + iz * 668265263 + seed * 1442695041;
@@ -113,36 +119,72 @@ export function sampleIslandHeight(def: IslandDefinition, lx: number, lz: number
   return h;
 }
 
-function vertexColorForHeight(def: IslandDefinition, y: number, distRatio: number): THREE.Color {
-  if (y < -2.0) return new THREE.Color('#0f5e85');
-  if (y < 1.2) return new THREE.Color('#38b5c4');
-  if (y < 4.5) return new THREE.Color('#eed8a4'); // sandy shore
+function vertexColorForHeight(
+  def: IslandDefinition,
+  y: number,
+  distRatio: number,
+  terrain: VisualThemeTerrain,
+  out: THREE.Color
+): THREE.Color {
+  if (y < -2.0) return out.set(terrain.deepWaterColor);
+  if (y < 1.2) return out.set(terrain.shallowWaterColor);
+  if (y < 4.5) return out.set(terrain.sandColor);
 
   if (def.biome === 'volcano') {
-    if (distRatio < 0.14 && y > def.peakHeight * 0.55) return new THREE.Color('#2d1e1c');
-    if (y > 140) return new THREE.Color('#4a4341');
-    if (y > 60) return new THREE.Color('#6b5e54');
-    return new THREE.Color('#5a8f49');
+    if (distRatio < 0.14 && y > def.peakHeight * 0.55) return out.set(terrain.biomes.volcano.craterColor);
+    if (y > 140) return out.set(terrain.biomes.volcano.highColor);
+    if (y > 60) return out.set(terrain.biomes.volcano.midColor);
+    return out.set(terrain.biomes.volcano.lowColor);
   }
   if (def.biome === 'lighthouse') {
-    if (y > 46) return new THREE.Color('#68b058');
-    if (y > 18) return new THREE.Color('#7a7d80');
-    return new THREE.Color('#a49f92');
+    if (y > 46) return out.set(terrain.biomes.lighthouse.highColor);
+    if (y > 18) return out.set(terrain.biomes.lighthouse.midColor);
+    return out.set(terrain.biomes.lighthouse.lowColor);
   }
   if (def.biome === 'atoll') {
-    if (y < 7.5) return new THREE.Color('#f0dfb2');
-    return new THREE.Color('#4fb865');
+    if (y < 7.5) return out.set(terrain.biomes.atoll.duneColor);
+    return out.set(terrain.biomes.atoll.foliageColor);
   }
   // Hub island
-  if (y > 32) return new THREE.Color('#7a877d');
-  if (y > 13.5) return new THREE.Color('#58a654');
-  return new THREE.Color('#6cb85b');
+  if (y > 32) return out.set(terrain.biomes.hub.highColor);
+  if (y > 13.5) return out.set(terrain.biomes.hub.midColor);
+  return out.set(terrain.biomes.hub.lowColor);
+}
+
+function getTerrainPaletteSignature(terrain: VisualThemeTerrain): string {
+  return JSON.stringify([
+    terrain.deepWaterColor,
+    terrain.shallowWaterColor,
+    terrain.sandColor,
+    terrain.biomes,
+  ]);
+}
+
+function recolorTerrainGeometry(
+  geom: THREE.BufferGeometry,
+  def: IslandDefinition,
+  terrain: VisualThemeTerrain
+): void {
+  const posAttr = geom.getAttribute('position') as THREE.BufferAttribute;
+  const colorAttr = geom.getAttribute('color') as THREE.BufferAttribute;
+  const tmpColor = new THREE.Color();
+  const invRadius = 1 / Math.max(1e-4, def.radius);
+
+  for (let i = 0; i < posAttr.count; i++) {
+    const lx = posAttr.getX(i);
+    const y = posAttr.getY(i);
+    const lz = posAttr.getZ(i);
+    vertexColorForHeight(def, y, Math.hypot(lx, lz) * invRadius, terrain, tmpColor);
+    colorAttr.setXYZ(i, tmpColor.r, tmpColor.g, tmpColor.b);
+  }
+  colorAttr.needsUpdate = true;
 }
 
 function buildTerrainGeometry(
   def: IslandDefinition,
   segments: number,
-  computeColliderData: boolean
+  computeColliderData: boolean,
+  terrain: VisualThemeTerrain
 ): { geometry: THREE.BufferGeometry; collider?: IslandColliderData } {
   const size = def.radius * 2.4;
   const step = size / segments;
@@ -151,6 +193,7 @@ function buildTerrainGeometry(
 
   const positions = new Float32Array(vCount * 3);
   const colors = new Float32Array(vCount * 3);
+  const tmpColor = new THREE.Color();
 
   for (let iz = 0; iz <= segments; iz++) {
     const lz = -half + iz * step;
@@ -162,10 +205,10 @@ function buildTerrainGeometry(
       positions[idx * 3 + 1] = y;
       positions[idx * 3 + 2] = lz;
 
-      const c = vertexColorForHeight(def, y, Math.hypot(lx, lz) / def.radius);
-      colors[idx * 3] = c.r;
-      colors[idx * 3 + 1] = c.g;
-      colors[idx * 3 + 2] = c.b;
+      vertexColorForHeight(def, y, Math.hypot(lx, lz) / def.radius, terrain, tmpColor);
+      colors[idx * 3] = tmpColor.r;
+      colors[idx * 3 + 1] = tmpColor.g;
+      colors[idx * 3 + 2] = tmpColor.b;
     }
   }
 
@@ -451,22 +494,26 @@ export interface BuiltIsland {
   def: IslandDefinition;
   lod: THREE.LOD;
   collider: IslandColliderData;
+  applyTheme: (theme: VisualTheme) => void;
   update: (dt: number) => void;
 }
 
-export function buildIsland(def: IslandDefinition): BuiltIsland {
+export function buildIsland(
+  def: IslandDefinition,
+  initialTheme: VisualTheme = DEFAULT_VISUAL_THEME
+): BuiltIsland {
   const lod = new THREE.LOD();
   lod.position.set(def.position.x, def.position.y, def.position.z);
 
   const terrainMat = new THREE.MeshStandardMaterial({
     vertexColors: true,
-    flatShading: true,
-    roughness: 0.88,
-    metalness: 0.04,
+    flatShading: initialTheme.terrain.flatShading,
+    roughness: initialTheme.terrain.roughness,
+    metalness: initialTheme.terrain.metalness,
   });
 
   // LOD 0: Detailed mesh + props + runway
-  const highDetail = buildTerrainGeometry(def, 48, true);
+  const highDetail = buildTerrainGeometry(def, 48, true, initialTheme.terrain);
   const highGroup = new THREE.Group();
   const highMesh = new THREE.Mesh(highDetail.geometry, terrainMat);
   highMesh.castShadow = true;
@@ -477,9 +524,9 @@ export function buildIsland(def: IslandDefinition): BuiltIsland {
   const foamRingGeom = new THREE.RingGeometry(def.radius * 0.88, def.radius * 1.04, 36);
   foamRingGeom.rotateX(-Math.PI / 2);
   const foamMat = new THREE.MeshBasicMaterial({
-    color: '#e0f7ff',
+    color: initialTheme.terrain.foamRingColor,
     transparent: true,
-    opacity: 0.32,
+    opacity: initialTheme.terrain.foamRingOpacity,
     depthWrite: false,
   });
   const foamRing = new THREE.Mesh(foamRingGeom, foamMat);
@@ -501,16 +548,36 @@ export function buildIsland(def: IslandDefinition): BuiltIsland {
   }
 
   // LOD 1: Simplified low-poly distant silhouette
-  const lowDetail = buildTerrainGeometry(def, 14, false);
+  const lowDetail = buildTerrainGeometry(def, 14, false, initialTheme.terrain);
   const lowMesh = new THREE.Mesh(lowDetail.geometry, terrainMat);
 
   lod.addLevel(highGroup, 0);
   lod.addLevel(lowMesh, 3200);
 
+  let lastPaletteSig = getTerrainPaletteSignature(initialTheme.terrain);
+
   return {
     def,
     lod,
     collider: highDetail.collider!,
+    applyTheme: (theme: VisualTheme) => {
+      const t = theme.terrain;
+      terrainMat.roughness = t.roughness;
+      terrainMat.metalness = t.metalness;
+      if (terrainMat.flatShading !== t.flatShading) {
+        terrainMat.flatShading = t.flatShading;
+        terrainMat.needsUpdate = true;
+      }
+      foamMat.color.set(t.foamRingColor);
+      foamMat.opacity = t.foamRingOpacity;
+
+      const sig = getTerrainPaletteSignature(t);
+      if (sig !== lastPaletteSig) {
+        lastPaletteSig = sig;
+        recolorTerrainGeometry(highDetail.geometry, def, t);
+        recolorTerrainGeometry(lowDetail.geometry, def, t);
+      }
+    },
     update: (dt: number) => {
       if (rotatingBeam) {
         rotatingBeam.rotation.y += dt * 0.9;

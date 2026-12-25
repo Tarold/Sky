@@ -1,4 +1,9 @@
 import * as THREE from 'three';
+import {
+  DEFAULT_VISUAL_THEME,
+  computeSunDirection,
+  type VisualTheme,
+} from '@sky/shared';
 
 const OCEAN_SIZE = 12000;
 const OCEAN_SEGMENTS = 150;
@@ -8,17 +13,23 @@ const GRID_STEP = OCEAN_SIZE / OCEAN_SEGMENTS; // 80m
  * Shared wave height function used on the CPU for water buoyancy/collision
  * so it matches the GLSL ocean vertex shader displacement.
  */
-export function sampleOceanWaveHeight(worldX: number, worldZ: number, timeSec: number): number {
+export function sampleOceanWaveHeight(
+  worldX: number,
+  worldZ: number,
+  timeSec: number,
+  waveScale = 1.0
+): number {
   const w1 = Math.sin(worldX * 0.018 + timeSec * 1.15) * 0.55;
   const w2 = Math.sin(worldZ * 0.023 - timeSec * 0.92 + worldX * 0.008) * 0.42;
   const w3 = Math.cos((worldX - worldZ) * 0.041 + timeSec * 1.65) * 0.22;
-  return w1 + w2 + w3;
+  return (w1 + w2 + w3) * waveScale;
 }
 
 const VERTEX_SHADER = /* glsl */ `
   uniform float uTime;
   uniform vec2 uWorldOffset;
   uniform vec2 uMeshCenter;
+  uniform float uWaveScale;
 
   varying vec3 vWorldPos;
   varying float vWaveHeight;
@@ -29,13 +40,12 @@ const VERTEX_SHADER = /* glsl */ `
     float w2 = sin(wp.y * 0.023 - t * 0.92 + wp.x * 0.008) * 0.42;
     float w3 = cos((wp.x - wp.y) * 0.041 + t * 1.65) * 0.22;
     float w4 = sin(wp.x * 0.075 + wp.y * 0.062 + t * 2.1) * 0.08;
-    return w1 + w2 + w3 + w4;
+    return (w1 + w2 + w3 + w4) * uWaveScale;
   }
 
   void main() {
     vec3 pos = position;
-    // PlaneGeometry is rotated -PI/2 on X in mesh, so local position is (x, y, z) -> world (x, z, -y)
-    // Instead we rotate the geometry itself during construction so pos.xz is horizontal.
+    // Rotate geometry during construction so pos.xz is horizontal.
     vec2 localXZ = pos.xz + uMeshCenter;
     vec2 worldXZ = localXZ + uWorldOffset;
 
@@ -60,6 +70,9 @@ const FRAGMENT_SHADER = /* glsl */ `
   uniform vec3 uFoamColor;
   uniform vec3 uFogColor;
   uniform float uFogDensity;
+  uniform float uWaveScale;
+  uniform float uSpecularStrength;
+  uniform float uCelDiffuseStrength;
   uniform vec3 uCameraWorldPos;
 
   varying vec3 vWorldPos;
@@ -71,7 +84,7 @@ const FRAGMENT_SHADER = /* glsl */ `
     float w2 = sin(wp.y * 0.023 - t * 0.92 + wp.x * 0.008) * 0.42;
     float w3 = cos((wp.x - wp.y) * 0.041 + t * 1.65) * 0.22;
     float w4 = sin(wp.x * 0.075 + wp.y * 0.062 + t * 2.1) * 0.08;
-    return w1 + w2 + w3 + w4;
+    return (w1 + w2 + w3 + w4) * uWaveScale;
   }
 
   // Stylized wave ripple normal from finite differences
@@ -103,7 +116,7 @@ const FRAGMENT_SHADER = /* glsl */ `
 
     // Crisp sun diffuse & cel highlight
     float ndl = max(dot(normal, sunDir), 0.0);
-    float celDiff = smoothstep(0.15, 0.55, ndl) * 0.18;
+    float celDiff = smoothstep(0.15, 0.55, ndl) * uCelDiffuseStrength;
     waterColor += uSunColor * celDiff;
 
     // Animated wave crest foam lines
@@ -116,7 +129,7 @@ const FRAGMENT_SHADER = /* glsl */ `
     vec3 halfVec = normalize(sunDir + viewDir);
     float spec = pow(max(dot(normal, halfVec), 0.0), 120.0);
     float crispSpec = smoothstep(0.35, 0.65, spec);
-    waterColor += uSunColor * crispSpec * 0.85;
+    waterColor += uSunColor * crispSpec * uSpecularStrength;
 
     // Exponential-squared fog matching Three.js FogExp2
     float fogFactor = 1.0 - exp(-uFogDensity * uFogDensity * vFogDepth * vFogDepth);
@@ -130,7 +143,12 @@ export class Ocean {
   public readonly mesh: THREE.Mesh;
   public readonly material: THREE.ShaderMaterial;
 
-  constructor(sunDir: THREE.Vector3, fogColor: THREE.Color, fogDensity: number) {
+  constructor(
+    sunDir: THREE.Vector3,
+    fogColor: THREE.Color,
+    fogDensity: number,
+    theme: VisualTheme = DEFAULT_VISUAL_THEME
+  ) {
     const geom = new THREE.PlaneGeometry(OCEAN_SIZE, OCEAN_SIZE, OCEAN_SEGMENTS, OCEAN_SEGMENTS);
     geom.rotateX(-Math.PI / 2);
 
@@ -142,12 +160,15 @@ export class Ocean {
         uWorldOffset: { value: new THREE.Vector2(0, 0) },
         uMeshCenter: { value: new THREE.Vector2(0, 0) },
         uSunDir: { value: sunDir.clone().normalize() },
-        uSunColor: { value: new THREE.Color('#fff5dc') },
-        uDeepColor: { value: new THREE.Color('#0c4a7a') },
-        uShallowColor: { value: new THREE.Color('#1ca3c4') },
-        uFoamColor: { value: new THREE.Color('#e0f7ff') },
+        uSunColor: { value: new THREE.Color(theme.ocean.sunColor) },
+        uDeepColor: { value: new THREE.Color(theme.ocean.deepColor) },
+        uShallowColor: { value: new THREE.Color(theme.ocean.shallowColor) },
+        uFoamColor: { value: new THREE.Color(theme.ocean.foamColor) },
         uFogColor: { value: fogColor.clone() },
         uFogDensity: { value: fogDensity },
+        uWaveScale: { value: theme.ocean.waveAmplitudeScale },
+        uSpecularStrength: { value: theme.ocean.specularStrength },
+        uCelDiffuseStrength: { value: theme.ocean.celDiffuseStrength },
         uCameraWorldPos: { value: new THREE.Vector3() },
       },
     });
@@ -155,6 +176,23 @@ export class Ocean {
     this.mesh = new THREE.Mesh(geom, this.material);
     this.mesh.frustumCulled = false;
     this.mesh.receiveShadow = false;
+
+    this.applyTheme(theme, sunDir);
+  }
+
+  public applyTheme(theme: VisualTheme, sunDir?: THREE.Vector3): void {
+    const dir = sunDir ? sunDir : computeSunDirection(theme.lighting);
+    const u = this.material.uniforms;
+    u.uSunDir.value.set(dir.x, dir.y, dir.z).normalize();
+    u.uSunColor.value.set(theme.ocean.sunColor);
+    u.uDeepColor.value.set(theme.ocean.deepColor);
+    u.uShallowColor.value.set(theme.ocean.shallowColor);
+    u.uFoamColor.value.set(theme.ocean.foamColor);
+    u.uFogColor.value.set(theme.fog.color);
+    u.uFogDensity.value = theme.fog.density;
+    u.uWaveScale.value = theme.ocean.waveAmplitudeScale;
+    u.uSpecularStrength.value = theme.ocean.specularStrength;
+    u.uCelDiffuseStrength.value = theme.ocean.celDiffuseStrength;
   }
 
   public update(

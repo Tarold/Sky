@@ -1,4 +1,9 @@
 import * as THREE from 'three';
+import {
+  DEFAULT_VISUAL_THEME,
+  computeSunDirection,
+  type VisualTheme,
+} from '@sky/shared';
 
 const SKY_VERT = /* glsl */ `
   varying vec3 vDir;
@@ -13,7 +18,10 @@ const SKY_FRAG = /* glsl */ `
   uniform vec3 uZenithColor;
   uniform vec3 uMidColor;
   uniform vec3 uHorizonColor;
+  uniform vec3 uBelowHorizonColor;
   uniform vec3 uSunColor;
+  uniform float uSunGlowPower;
+  uniform float uSunGlowIntensity;
 
   varying vec3 vDir;
 
@@ -26,12 +34,12 @@ const SKY_FRAG = /* glsl */ `
 
     // Subtle below-horizon blend matching ocean mist
     if (dir.y < 0.0) {
-      col = mix(uHorizonColor, vec3(0.45, 0.72, 0.88), clamp(-dir.y * 4.0, 0.0, 1.0));
+      col = mix(uHorizonColor, uBelowHorizonColor, clamp(-dir.y * 4.0, 0.0, 1.0));
     }
 
     // Stylized sun glow & crisp disc
     float sunDot = max(dot(dir, normalize(uSunDir)), 0.0);
-    col += uSunColor * pow(sunDot, 12.0) * 0.26;
+    col += uSunColor * pow(sunDot, max(1.0, uSunGlowPower)) * uSunGlowIntensity;
     float sunDisc = smoothstep(0.9965, 0.9985, sunDot);
     col = mix(col, vec3(1.0, 0.98, 0.90), sunDisc);
 
@@ -51,33 +59,39 @@ function seededRandom(seed: number): () => number {
 export class SkyAndClouds {
   public readonly skyMesh: THREE.Mesh;
   public readonly cloudGroup: THREE.Group;
+  private readonly skyMaterial: THREE.ShaderMaterial;
   private readonly cloudMaterial: THREE.MeshToonMaterial;
   private readonly clouds: { mesh: THREE.Group; baseX: number; baseZ: number; speed: number }[] = [];
 
-  constructor(sunDir: THREE.Vector3) {
+  constructor(sunDir: THREE.Vector3, theme: VisualTheme = DEFAULT_VISUAL_THEME) {
     const skyGeom = new THREE.SphereGeometry(9000, 32, 20);
-    const skyMat = new THREE.ShaderMaterial({
+    this.skyMaterial = new THREE.ShaderMaterial({
       vertexShader: SKY_VERT,
       fragmentShader: SKY_FRAG,
       side: THREE.BackSide,
       depthWrite: false,
       uniforms: {
         uSunDir: { value: sunDir.clone().normalize() },
-        uZenithColor: { value: new THREE.Color('#1d6fd6') },
-        uMidColor: { value: new THREE.Color('#5fb2f0') },
-        uHorizonColor: { value: new THREE.Color('#c9ecff') },
-        uSunColor: { value: new THREE.Color('#ffe5a8') },
+        uZenithColor: { value: new THREE.Color(theme.sky.zenithColor) },
+        uMidColor: { value: new THREE.Color(theme.sky.midColor) },
+        uHorizonColor: { value: new THREE.Color(theme.sky.horizonColor) },
+        uBelowHorizonColor: { value: new THREE.Color(theme.sky.belowHorizonColor) },
+        uSunColor: { value: new THREE.Color(theme.sky.sunGlowColor) },
+        uSunGlowPower: { value: theme.sky.sunGlowPower },
+        uSunGlowIntensity: { value: theme.sky.sunGlowIntensity },
       },
     });
 
-    this.skyMesh = new THREE.Mesh(skyGeom, skyMat);
+    this.skyMesh = new THREE.Mesh(skyGeom, this.skyMaterial);
     this.skyMesh.frustumCulled = false;
 
     this.cloudGroup = new THREE.Group();
     this.cloudMaterial = new THREE.MeshToonMaterial({
-      color: '#f8fcff',
-      emissive: '#cce4f5',
-      emissiveIntensity: 0.25,
+      color: theme.clouds.color,
+      emissive: theme.clouds.emissiveColor,
+      emissiveIntensity: theme.clouds.emissiveIntensity,
+      transparent: theme.clouds.opacity < 0.999,
+      opacity: theme.clouds.opacity,
     });
 
     const rng = seededRandom(777);
@@ -111,6 +125,36 @@ export class SkyAndClouds {
         speed: 3 + rng() * 4.5,
       });
     }
+
+    this.applyTheme(theme, sunDir);
+  }
+
+  public applyTheme(theme: VisualTheme, sunDir?: THREE.Vector3): void {
+    const dir = sunDir ? sunDir : computeSunDirection(theme.lighting);
+    const uniforms = this.skyMaterial.uniforms;
+    uniforms.uSunDir.value.set(dir.x, dir.y, dir.z).normalize();
+    uniforms.uZenithColor.value.set(theme.sky.zenithColor);
+    uniforms.uMidColor.value.set(theme.sky.midColor);
+    uniforms.uHorizonColor.value.set(theme.sky.horizonColor);
+    uniforms.uBelowHorizonColor.value.set(theme.sky.belowHorizonColor);
+    uniforms.uSunColor.value.set(theme.sky.sunGlowColor);
+    uniforms.uSunGlowPower.value = theme.sky.sunGlowPower;
+    uniforms.uSunGlowIntensity.value = theme.sky.sunGlowIntensity;
+
+    this.cloudMaterial.color.set(theme.clouds.color);
+    this.cloudMaterial.emissive.set(theme.clouds.emissiveColor);
+    this.cloudMaterial.emissiveIntensity = theme.clouds.emissiveIntensity;
+    const wantTransparent = theme.clouds.opacity < 0.999;
+    if (this.cloudMaterial.transparent !== wantTransparent) {
+      this.cloudMaterial.transparent = wantTransparent;
+      this.cloudMaterial.needsUpdate = true;
+    }
+    this.cloudMaterial.opacity = theme.clouds.opacity;
+
+    const scale = theme.clouds.scaleMultiplier;
+    for (const c of this.clouds) {
+      c.mesh.scale.setScalar(scale);
+    }
   }
 
   public update(cameraLocalPos: THREE.Vector3, dt: number): void {
@@ -129,7 +173,7 @@ export class SkyAndClouds {
 
   public dispose(): void {
     this.skyMesh.geometry.dispose();
-    (this.skyMesh.material as THREE.Material).dispose();
+    this.skyMaterial.dispose();
     this.cloudMaterial.dispose();
     this.cloudGroup.traverse((obj) => {
       if (obj instanceof THREE.Mesh) {

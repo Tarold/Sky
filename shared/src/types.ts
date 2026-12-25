@@ -241,6 +241,14 @@ export interface IslandDefinition {
   runway?: RunwayDefinition;
 }
 
+export interface IslandColliderData {
+  id: string;
+  position: Vec3;
+  vertices: Float32Array;
+  indices: Uint32Array;
+  runway?: RunwayDefinition;
+}
+
 export type CameraMode = 'chase' | 'cockpit' | 'orbit';
 
 export interface ClientTransformPayload {

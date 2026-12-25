@@ -9,6 +9,17 @@ function applyDeadzone(value: number, dz = 0.08): number {
   return (value - Math.sign(value) * dz) / (1 - dz);
 }
 
+function isTextEntryElement(el: EventTarget | Element | null): boolean {
+  if (el instanceof HTMLTextAreaElement || el instanceof HTMLSelectElement) {
+    return true;
+  }
+  if (el instanceof HTMLInputElement) {
+    const t = el.type.toLowerCase();
+    return t !== 'range' && t !== 'color' && t !== 'checkbox' && t !== 'button';
+  }
+  return false;
+}
+
 export interface InputCallbacks {
   onToggleFbw: () => void;
   onCycleCamera: () => void;
@@ -16,6 +27,7 @@ export interface InputCallbacks {
   onResetAirStart: () => void;
   onCycleHudMode: () => void;
   onToggleMenu: () => void;
+  onToggleLookDev?: () => void;
   onOpenChat?: () => void;
   isBlocked?: () => boolean;
   isDocked?: () => boolean;
@@ -41,15 +53,18 @@ export class InputManager {
   }
 
   private readonly onKeyDown = (e: KeyboardEvent) => {
-    if (
-      e.target instanceof HTMLInputElement ||
-      e.target instanceof HTMLTextAreaElement ||
-      e.target instanceof HTMLSelectElement
-    ) {
+    const code = e.code;
+
+    // F8 toggles the LookDev drawer even when an input inside it has focus
+    if (code === 'F8' && !e.repeat && this.callbacks.onToggleLookDev) {
+      e.preventDefault();
+      this.callbacks.onToggleLookDev();
       return;
     }
 
-    const code = e.code;
+    if (isTextEntryElement(e.target)) {
+      return;
+    }
 
     // Escape toggles pause menu even while flight controls are blocked by the open menu
     if (code === 'Escape' && !e.repeat) {
@@ -113,6 +128,9 @@ export class InputManager {
 
   private readonly onWheel = (e: WheelEvent) => {
     if (this.callbacks.isBlocked?.()) return;
+    if (e.target instanceof Element && e.target.closest('[data-ui-panel]') !== null) {
+      return;
+    }
     this.throttle = clamp(this.throttle - Math.sign(e.deltaY) * 0.05, 0, 1);
   };
 
@@ -134,12 +152,7 @@ export class InputManager {
     }
 
     const active = document.activeElement;
-    if (
-      this.callbacks.isBlocked?.() ||
-      active instanceof HTMLInputElement ||
-      active instanceof HTMLTextAreaElement ||
-      active instanceof HTMLSelectElement
-    ) {
+    if (this.callbacks.isBlocked?.() || isTextEntryElement(active)) {
       this.keys.clear();
       return {
         pitch: 0,
