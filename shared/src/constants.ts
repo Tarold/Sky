@@ -1,3 +1,4 @@
+import { DEFAULT_WORLD_MAP } from './maps/defaultWorld';
 import type { AircraftSpec, IslandDefinition } from './types';
 
 export const GRAVITY = 9.81;
@@ -68,66 +69,9 @@ export const DEFAULT_AIRCRAFT_SPEC: AircraftSpec = {
   ],
 };
 
-export const WORLD_ISLANDS: IslandDefinition[] = [
-  {
-    id: 'horizon-hub',
-    name: 'Horizon Hub',
-    biome: 'hub',
-    position: { x: 0, y: 0, z: 0 },
-    radius: 360,
-    peakHeight: 54,
-    seed: 101,
-    color: '#38bdf8',
-    runway: {
-      center: { x: 0, y: 12, z: 0 },
-      length: 450,
-      width: 28,
-      headingRad: 0, // Faces north (-Z)
-      elevation: 12,
-      surface: 'paved',
-    },
-  },
-  {
-    id: 'mt-caldera',
-    name: 'Mt. Caldera',
-    biome: 'volcano',
-    position: { x: 950, y: 0, z: -1850 },
-    radius: 320,
-    peakHeight: 270,
-    seed: 202,
-    color: '#f97316',
-  },
-  {
-    id: 'beacon-rock',
-    name: 'Beacon Rock',
-    biome: 'lighthouse',
-    position: { x: -1450, y: 0, z: -900 },
-    radius: 240,
-    peakHeight: 68,
-    seed: 303,
-    color: '#f43f5e',
-  },
-  {
-    id: 'coral-atoll',
-    name: 'Coral Atoll',
-    biome: 'atoll',
-    position: { x: 1650, y: 0, z: 1350 },
-    radius: 380,
-    peakHeight: 26,
-    seed: 404,
-    color: '#2dd4bf',
-    runway: {
-      center: { x: 1650, y: 5, z: 1350 },
-      length: 320,
-      width: 22,
-      headingRad: Math.PI * 0.18,
-      elevation: 5,
-      surface: 'dirt',
-    },
-  },
-];
+export const WORLD_ISLANDS: IslandDefinition[] = DEFAULT_WORLD_MAP.islands;
 
-export const HUB_ISLAND = WORLD_ISLANDS[0];
+export const HUB_ISLAND: IslandDefinition = WORLD_ISLANDS[0];
 
 export const ROOM_NAMES = {
   OPEN_WORLD: 'open_world',

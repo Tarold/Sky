@@ -1,10 +1,12 @@
 import { useState, type ReactNode } from 'react';
 import {
   serializeVisualTheme,
+  serializeWorldMap,
   type IslandBiome,
   type ToneMappingMode,
 } from '@sky/shared';
 import { useThemeStore } from '../store/themeStore';
+import { useWorldStore } from '../store/worldStore';
 
 type SectionId =
   | 'lighting'
@@ -13,7 +15,8 @@ type SectionId =
   | 'clouds'
   | 'ocean'
   | 'terrain'
-  | 'json';
+  | 'json'
+  | 'worldMap';
 
 const TONE_MAPPINGS: readonly ToneMappingMode[] = [
   'ACESFilmic',
@@ -130,6 +133,10 @@ export function LookDevPanel() {
   const updateTheme = useThemeStore((s) => s.updateTheme);
   const resetToPreset = useThemeStore((s) => s.resetToPreset);
   const importThemeJson = useThemeStore((s) => s.importThemeJson);
+  const activeMap = useWorldStore((s) => s.activeMap);
+  const isCustomMap = useWorldStore((s) => s.isCustomMap);
+  const importWorldMapJson = useWorldStore((s) => s.importWorldMapJson);
+  const resetWorldMap = useWorldStore((s) => s.resetWorldMap);
 
   const [openSections, setOpenSections] = useState<Record<SectionId, boolean>>({
     lighting: true,
@@ -139,11 +146,15 @@ export function LookDevPanel() {
     ocean: false,
     terrain: false,
     json: false,
+    worldMap: false,
   });
   const [activeBiome, setActiveBiome] = useState<IslandBiome>('hub');
   const [importOpen, setImportOpen] = useState(false);
   const [jsonDraft, setJsonDraft] = useState('');
   const [statusMsg, setStatusMsg] = useState<{ kind: 'ok' | 'err'; text: string } | null>(null);
+  const [mapImportOpen, setMapImportOpen] = useState(false);
+  const [mapJsonDraft, setMapJsonDraft] = useState('');
+  const [mapStatusMsg, setMapStatusMsg] = useState<{ kind: 'ok' | 'err'; text: string } | null>(null);
 
   if (!panelOpen) return null;
 
@@ -176,6 +187,34 @@ export function LookDevPanel() {
       flashStatus('ok', 'Imported theme JSON.');
     } else {
       flashStatus('err', res.error ?? 'Failed to parse JSON.');
+    }
+  };
+
+  const flashMapStatus = (kind: 'ok' | 'err', text: string) => {
+    setMapStatusMsg({ kind, text });
+    window.setTimeout(() => {
+      setMapStatusMsg((curr) => (curr?.text === text ? null : curr));
+    }, 3000);
+  };
+
+  const handleCopyMapJson = async () => {
+    const json = serializeWorldMap(activeMap, true);
+    try {
+      await navigator.clipboard.writeText(json);
+      flashMapStatus('ok', 'Copied WorldMap JSON to clipboard.');
+    } catch {
+      setMapJsonDraft(json);
+      setMapImportOpen(true);
+      flashMapStatus('err', 'Clipboard blocked — JSON placed in editor below.');
+    }
+  };
+
+  const handleApplyMapJson = () => {
+    const res = importWorldMapJson(mapJsonDraft);
+    if (res.ok) {
+      flashMapStatus('ok', 'Applied WorldMap JSON live.');
+    } else {
+      flashMapStatus('err', res.error ?? 'Failed to parse WorldMap JSON.');
     }
   };
 
@@ -893,6 +932,82 @@ export function LookDevPanel() {
               }`}
             >
               {statusMsg.text}
+            </div>
+          )}
+        </Section>
+
+        <Section
+          id="worldMap"
+          title="WORLD MAP JSON"
+          open={openSections.worldMap}
+          onToggle={toggleSection}
+        >
+          <div className="flex items-center justify-between font-mono text-[10px] text-white/65">
+            <span className="truncate">{activeMap.name}</span>
+            <span className="shrink-0 tabular-nums text-sky-200">
+              {activeMap.islands.length} isl · {activeMap.props.length} props
+            </span>
+          </div>
+          <div className="grid grid-cols-3 gap-1.5">
+            <button
+              type="button"
+              onClick={handleCopyMapJson}
+              className="cursor-pointer rounded border border-sky-400/40 bg-sky-500/15 px-2 py-1.5 font-mono text-[9px] font-semibold text-sky-100 transition hover:border-sky-300 hover:bg-sky-500/25"
+            >
+              COPY
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                if (!mapImportOpen && !mapJsonDraft) {
+                  setMapJsonDraft(serializeWorldMap(activeMap, true));
+                }
+                setMapImportOpen((v) => !v);
+              }}
+              className="cursor-pointer rounded border border-white/20 bg-white/[0.04] px-2 py-1.5 font-mono text-[9px] font-semibold text-white/85 transition hover:border-white/40 hover:bg-white/10"
+            >
+              {mapImportOpen ? 'HIDE' : 'IMPORT'}
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                resetWorldMap();
+                flashMapStatus('ok', 'Reset to default archipelago.');
+              }}
+              disabled={!isCustomMap}
+              className="cursor-pointer rounded border border-white/20 px-2 py-1.5 font-mono text-[9px] font-semibold text-white/85 transition hover:border-white/45 hover:bg-white/10 disabled:cursor-not-allowed disabled:opacity-40"
+            >
+              RESET
+            </button>
+          </div>
+
+          {mapImportOpen && (
+            <div className="flex flex-col gap-2">
+              <textarea
+                value={mapJsonDraft}
+                onChange={(e) => setMapJsonDraft(e.target.value)}
+                rows={7}
+                spellCheck={false}
+                placeholder="Paste WorldMapDefinition JSON here..."
+                className="w-full rounded border border-white/20 bg-slate-900 p-2 font-mono text-[10px] text-sky-100 outline-none focus:border-amber-300"
+              />
+              <button
+                type="button"
+                onClick={handleApplyMapJson}
+                className="cursor-pointer rounded border border-amber-300/60 bg-amber-400/20 px-3 py-1.5 font-mono text-[10px] font-semibold text-amber-200 transition hover:bg-amber-400/30"
+              >
+                APPLY MAP JSON
+              </button>
+            </div>
+          )}
+
+          {mapStatusMsg && (
+            <div
+              className={`font-mono text-[10px] ${
+                mapStatusMsg.kind === 'ok' ? 'text-emerald-300' : 'text-rose-300'
+              }`}
+            >
+              {mapStatusMsg.text}
             </div>
           )}
         </Section>

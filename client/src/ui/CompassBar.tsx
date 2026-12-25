@@ -1,5 +1,5 @@
-import { WORLD_ISLANDS } from '@sky/shared';
 import type { Vec3 } from '@sky/shared';
+import { useWorldStore } from '../store/worldStore';
 
 interface CompassBarProps {
   headingDeg: number;
@@ -26,6 +26,7 @@ function wrapDeltaDeg(targetDeg: number, headingDeg: number): number {
 }
 
 export function CompassBar({ headingDeg, worldPos, mothershipPos }: CompassBarProps) {
+  const islands = useWorldStore((s) => s.activeMap.islands);
   const width = 340;
   const pxPerDeg = 3.0;
   const halfSpanDeg = width / (2 * pxPerDeg);
@@ -82,7 +83,7 @@ export function CompassBar({ headingDeg, worldPos, mothershipPos }: CompassBarPr
         })}
 
         {/* Island bearing markers */}
-        {WORLD_ISLANDS.map((island) => {
+        {islands.map((island) => {
           const dx = island.position.x - worldPos.x;
           const dz = island.position.z - worldPos.z;
           const dist = Math.hypot(dx, dz);

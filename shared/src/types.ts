@@ -229,6 +229,23 @@ export interface RunwayDefinition {
   surface: 'paved' | 'dirt';
 }
 
+export type WorldColliderMode = 'named_collider' | 'visual_mesh' | 'none';
+
+export interface ProceduralIslandVisual {
+  type: 'procedural';
+}
+
+export interface GltfIslandVisual {
+  type: 'gltf';
+  modelUrl: string;
+  scale?: number | Vec3;
+  offset?: Vec3;
+  rotationDeg?: Vec3;
+  colliderMode?: WorldColliderMode;
+}
+
+export type IslandVisualConfig = ProceduralIslandVisual | GltfIslandVisual;
+
 export interface IslandDefinition {
   id: string;
   name: string;
@@ -239,6 +256,9 @@ export interface IslandDefinition {
   seed: number;
   color: string;
   runway?: RunwayDefinition;
+  visual?: IslandVisualConfig;
+  /** When false, skips auto-generated procedural trees and biome buildings (default true) */
+  proceduralDetails?: boolean;
 }
 
 export interface IslandColliderData {

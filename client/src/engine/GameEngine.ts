@@ -2,25 +2,29 @@ import * as THREE from 'three';
 import RAPIER from '@dimforge/rapier3d-compat';
 import {
   FIXED_TIMESTEP,
-  WORLD_ISLANDS,
   aircraftDesignToSpec,
   cloneAircraftDesign,
   cloneVisualTheme,
+  cloneWorldMap,
   computeGearRestHeight,
   computeHangarSlotWorldTransform,
   computeMothershipApproachSpawn,
   computeSunDirection,
+  findHubIsland,
   sanitizeVisualTheme,
+  sanitizeWorldMap,
   type AircraftDesign,
   type SpawnAtPayload,
   type ToneMappingMode,
   type VisualTheme,
+  type WorldMapDefinition,
 } from '@sky/shared';
 import { FlightPhysicsWorld } from '../physics/FlightPhysicsWorld';
 import { FloatingOrigin } from '../world/FloatingOrigin';
 import { Ocean, sampleOceanWaveHeight } from '../world/Ocean';
 import { SkyAndClouds } from '../world/SkyAndClouds';
 import { buildIsland, type BuiltIsland } from '../world/IslandBuilder';
+import { loadWorldPropsBatched, type BuiltWorldProps } from '../world/GltfWorldLoader';
 import { MothershipMesh } from '../world/MothershipMesh';
 import { MothershipController } from '../world/MothershipController';
 import { AircraftMesh } from '../aircraft/AircraftMesh';
@@ -32,6 +36,7 @@ import { useMultiplayerStore } from '../store/multiplayerStore';
 import { useAircraftStore } from '../store/aircraftStore';
 import { useMothershipStore } from '../store/mothershipStore';
 import { useThemeStore } from '../store/themeStore';
+import { useWorldStore } from '../store/worldStore';
 import { RemoteAircraftManager } from '../network/RemoteAircraftManager';
 import { MultiplayerClient } from '../network/MultiplayerClient';
 import { publishMarkers } from '../network/markerBridge';
@@ -74,6 +79,9 @@ export class GameEngine {
   private ocean: Ocean | null = null;
   private skyAndClouds: SkyAndClouds | null = null;
   private islands: BuiltIsland[] = [];
+  private builtProps: BuiltWorldProps | null = null;
+  private activeMap: WorldMapDefinition = cloneWorldMap(useWorldStore.getState().activeMap);
+  private mapGeneration = 0;
   private mothershipMesh: MothershipMesh | null = null;
   private mothershipController: MothershipController | null = null;
   private aircraft: AircraftMesh | null = null;
@@ -216,13 +224,9 @@ export class GameEngine {
     );
     this.physics = physics;
 
-    // Build stylized archipelago islands (visual LOD + Rapier colliders)
-    this.islands = WORLD_ISLANDS.map((def) => {
-      const built = buildIsland(def, initialTheme);
-      worldRoot.add(built.lod);
-      physics.addIslandCollider(built.collider, this.floatingOrigin.offset);
-      return built;
-    });
+    // Build archipelago islands & batched .glb props from the active WorldMap
+    this.activeMap = cloneWorldMap(useWorldStore.getState().activeMap);
+    this.applyWorldMap(this.activeMap);
 
     // Flying Mothership Hub ("The Zanbani") attached directly to scene (shifted via FloatingOrigin)
     const mothershipMesh = new MothershipMesh();
@@ -294,6 +298,10 @@ export class GameEngine {
     // Register UI action callbacks
     useThemeStore.getState().registerApplyCallback((theme) => {
       this.applyVisualTheme(theme);
+    });
+
+    useWorldStore.getState().registerApplyCallback((map) => {
+      this.applyWorldMap(map);
     });
 
     useAircraftStore.getState().registerApplyCallback((design, options) => {
@@ -598,6 +606,66 @@ export class GameEngine {
       this.toastTimer = null;
       useMultiplayerStore.getState().setToast(null);
     }, 3200);
+  }
+
+  public applyWorldMap(map: WorldMapDefinition): void {
+    if (this.disposed || !this.worldRoot || !this.physics) return;
+    const clean = sanitizeWorldMap(map, this.activeMap);
+    this.activeMap = clean;
+    const gen = ++this.mapGeneration;
+
+    // Tear down previous islands, props, and terrain/prop colliders
+    for (const island of this.islands) {
+      this.worldRoot.remove(island.lod);
+      island.dispose();
+    }
+    this.islands = [];
+
+    if (this.builtProps) {
+      this.worldRoot.remove(this.builtProps.group);
+      this.builtProps.dispose();
+      this.builtProps = null;
+    }
+
+    this.physics.clearWorldColliders();
+    this.physics.setHubRunway(findHubIsland(clean).runway);
+
+    // Build procedural & async .glb islands
+    const worldRoot = this.worldRoot;
+    const physics = this.physics;
+    this.islands = clean.islands.map((def) => {
+      const built = buildIsland(def, this.activeTheme, {
+        isDisposed: () => this.disposed || this.mapGeneration !== gen,
+        onAsyncCollider: (col) => {
+          if (!this.disposed && this.mapGeneration === gen) {
+            physics.addIslandCollider(col, this.floatingOrigin.offset);
+          }
+        },
+      });
+      worldRoot.add(built.lod);
+      physics.addIslandCollider(built.collider, this.floatingOrigin.offset);
+      return built;
+    });
+
+    // Load and batch static .glb world props into InstancedMesh groups
+    loadWorldPropsBatched(clean.props, {
+      isDisposed: () => this.disposed || this.mapGeneration !== gen,
+    })
+      .then((builtProps) => {
+        if (!builtProps) return;
+        if (this.disposed || this.mapGeneration !== gen) {
+          builtProps.dispose();
+          return;
+        }
+        worldRoot.add(builtProps.group);
+        this.builtProps = builtProps;
+        for (const col of builtProps.colliders) {
+          physics.addIslandCollider(col, this.floatingOrigin.offset);
+        }
+      })
+      .catch((err) => {
+        console.warn('[GameEngine] Failed to load world props:', err);
+      });
   }
 
   public applyVisualTheme(theme: VisualTheme): void {
@@ -954,7 +1022,19 @@ export class GameEngine {
       this.toastTimer = null;
     }
     publishMarkers([]);
+    this.mapGeneration++;
     useThemeStore.getState().registerApplyCallback(() => {});
+    useWorldStore.getState().registerApplyCallback(() => {});
+    for (const island of this.islands) {
+      this.worldRoot?.remove(island.lod);
+      island.dispose();
+    }
+    this.islands = [];
+    if (this.builtProps) {
+      this.worldRoot?.remove(this.builtProps.group);
+      this.builtProps.dispose();
+      this.builtProps = null;
+    }
     this.multiplayer?.dispose();
     this.remoteAircraft?.dispose();
     this.input?.dispose();

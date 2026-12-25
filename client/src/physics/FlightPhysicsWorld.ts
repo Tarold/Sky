@@ -13,6 +13,7 @@ import type {
   IslandColliderData,
   PlayerTransformState,
   Quat,
+  RunwayDefinition,
   SpawnAtPayload,
   Vec3,
 } from '@sky/shared';
@@ -81,6 +82,7 @@ export class FlightPhysicsWorld {
   private fuselageCollider!: RAPIER.Collider;
   private wingCollider!: RAPIER.Collider;
   private readonly terrainBodies: RAPIER.RigidBody[] = [];
+  private hubRunway: RunwayDefinition = HUB_ISLAND.runway!;
   private readonly mothershipBody: RAPIER.RigidBody;
   private readonly mothershipColliderHandles = new Set<number>();
   private mothershipVelocity: Vec3 = { x: 0, y: 0, z: 0 };
@@ -255,18 +257,32 @@ export class FlightPhysicsWorld {
     };
   }
 
+  public setHubRunway(runway?: RunwayDefinition): void {
+    this.hubRunway = runway ?? HUB_ISLAND.runway!;
+  }
+
+  public clearWorldColliders(): void {
+    for (const body of this.terrainBodies) {
+      this.world.removeRigidBody(body);
+    }
+    this.terrainBodies.length = 0;
+    this.world.propagateModifiedBodyPositionsToColliders();
+  }
+
   public addIslandCollider(island: IslandColliderData, originOffset: OriginOffset): void {
-    const bodyDesc = RAPIER.RigidBodyDesc.fixed().setTranslation(
-      island.position.x - originOffset.x,
-      island.position.y - originOffset.y,
-      island.position.z - originOffset.z
-    );
-    const body = this.world.createRigidBody(bodyDesc);
-    const trimesh = RAPIER.ColliderDesc.trimesh(island.vertices, island.indices)
-      .setFriction(0.6)
-      .setRestitution(0.05);
-    this.world.createCollider(trimesh, body);
-    this.terrainBodies.push(body);
+    if (island.vertices.length >= 9 && island.indices.length >= 3) {
+      const bodyDesc = RAPIER.RigidBodyDesc.fixed().setTranslation(
+        island.position.x - originOffset.x,
+        island.position.y - originOffset.y,
+        island.position.z - originOffset.z
+      );
+      const body = this.world.createRigidBody(bodyDesc);
+      const trimesh = RAPIER.ColliderDesc.trimesh(island.vertices, island.indices)
+        .setFriction(0.6)
+        .setRestitution(0.05);
+      this.world.createCollider(trimesh, body);
+      this.terrainBodies.push(body);
+    }
 
     if (island.runway) {
       const rw = island.runway;
@@ -390,7 +406,7 @@ export class FlightPhysicsWorld {
 
   public resetToRunway(originOffset: OriginOffset = { x: 0, y: 0, z: 0 }): void {
     this.aircraftBody.setEnabled(true);
-    const rw = HUB_ISLAND.runway!;
+    const rw = this.hubRunway;
     // Spawn near the south end of Hub runway facing north (-Z)
     const startWorldZ = rw.center.z + rw.length * 0.40;
     const gearRestHeight = Math.abs(this.spec.gearSpecs[0].localAttach.y) + this.spec.gearSpecs[0].restLength + this.spec.gearSpecs[0].wheelRadius;

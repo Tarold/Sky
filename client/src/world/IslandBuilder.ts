@@ -7,6 +7,7 @@ import {
   type VisualTheme,
   type VisualThemeTerrain,
 } from '@sky/shared';
+import { loadGltfIslandModel } from './GltfWorldLoader';
 
 function hash2D(ix: number, iz: number, seed: number): number {
   let n = ix * 374761393 + iz * 668265263 + seed * 1442695041;
@@ -490,20 +491,94 @@ function addLighthouseDetails(def: IslandDefinition, target: THREE.Group): { bea
   return { beam: beamGroup };
 }
 
+export interface BuildIslandOptions {
+  onAsyncCollider?: (collider: IslandColliderData) => void;
+  isDisposed?: () => boolean;
+}
+
 export interface BuiltIsland {
   def: IslandDefinition;
   lod: THREE.LOD;
   collider: IslandColliderData;
   applyTheme: (theme: VisualTheme) => void;
   update: (dt: number) => void;
+  dispose: () => void;
+}
+
+function disposeObjectTree(root: THREE.Object3D): void {
+  const geoms = new Set<THREE.BufferGeometry>();
+  const mats = new Set<THREE.Material>();
+  root.traverse((obj) => {
+    if (obj instanceof THREE.Mesh) {
+      geoms.add(obj.geometry);
+      if (Array.isArray(obj.material)) {
+        for (const m of obj.material) mats.add(m);
+      } else if (obj.material) {
+        mats.add(obj.material);
+      }
+    }
+  });
+  for (const g of geoms) g.dispose();
+  for (const m of mats) m.dispose();
 }
 
 export function buildIsland(
   def: IslandDefinition,
-  initialTheme: VisualTheme = DEFAULT_VISUAL_THEME
+  initialTheme: VisualTheme = DEFAULT_VISUAL_THEME,
+  options?: BuildIslandOptions
 ): BuiltIsland {
   const lod = new THREE.LOD();
   lod.position.set(def.position.x, def.position.y, def.position.z);
+
+  if (def.visual?.type === 'gltf') {
+    const highGroup = new THREE.Group();
+    if (def.runway) {
+      highGroup.add(createRunwayMesh(def.runway, def.position));
+    }
+    lod.addLevel(highGroup, 0);
+
+    let localDisposed = false;
+    const visual = def.visual;
+    loadGltfIslandModel(visual)
+      .then((extracted) => {
+        if (localDisposed || options?.isDisposed?.()) {
+          disposeObjectTree(extracted.visualGroup);
+          return;
+        }
+        highGroup.add(extracted.visualGroup);
+        if (extracted.collider) {
+          options?.onAsyncCollider?.({
+            id: `${def.id}:gltf`,
+            position: { ...def.position },
+            vertices: extracted.collider.vertices,
+            indices: extracted.collider.indices,
+          });
+        }
+      })
+      .catch((err) => {
+        console.warn(`[IslandBuilder] Failed to load GLTF island "${def.id}" (${visual.modelUrl}):`, err);
+      });
+
+    return {
+      def,
+      lod,
+      collider: {
+        id: def.id,
+        position: { ...def.position },
+        vertices: new Float32Array(0),
+        indices: new Uint32Array(0),
+        runway: def.runway,
+      },
+      applyTheme: () => {
+        // GLTF island uses its authored PBR materials and responds to scene lights/fog
+      },
+      update: () => {},
+      dispose: () => {
+        localDisposed = true;
+        disposeObjectTree(lod);
+      },
+    };
+  }
 
   const terrainMat = new THREE.MeshStandardMaterial({
     vertexColors: true,
@@ -536,15 +611,17 @@ export function buildIsland(
   if (def.runway) {
     highGroup.add(createRunwayMesh(def.runway, def.position));
   }
-  addTrees(def, highGroup);
 
   let rotatingBeam: THREE.Object3D | undefined;
-  if (def.biome === 'hub') {
-    addHubBuildings(def, highGroup);
-  } else if (def.biome === 'volcano') {
-    addVolcanoDetails(def, highGroup);
-  } else if (def.biome === 'lighthouse') {
-    rotatingBeam = addLighthouseDetails(def, highGroup).beam;
+  if (def.proceduralDetails !== false) {
+    addTrees(def, highGroup);
+    if (def.biome === 'hub') {
+      addHubBuildings(def, highGroup);
+    } else if (def.biome === 'volcano') {
+      addVolcanoDetails(def, highGroup);
+    } else if (def.biome === 'lighthouse') {
+      rotatingBeam = addLighthouseDetails(def, highGroup).beam;
+    }
   }
 
   // LOD 1: Simplified low-poly distant silhouette
@@ -582,6 +659,9 @@ export function buildIsland(
       if (rotatingBeam) {
         rotatingBeam.rotation.y += dt * 0.9;
       }
+    },
+    dispose: () => {
+      disposeObjectTree(lod);
     },
   };
 }

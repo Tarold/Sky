@@ -1,5 +1,5 @@
-import { WORLD_ISLANDS } from '@sky/shared';
 import type { RemotePlayerInfo, Vec3 } from '@sky/shared';
+import { useWorldStore } from '../store/worldStore';
 
 interface MiniRadarProps {
   headingDeg: number;
@@ -19,6 +19,7 @@ export function MiniRadar({
   mothershipPos,
   mothershipHeadingDeg = 0,
 }: MiniRadarProps) {
+  const islands = useWorldStore((s) => s.activeMap.islands);
   const size = RADAR_RADIUS_PX * 2 + 8;
   const cx = size / 2;
   const cy = size / 2;
@@ -88,7 +89,7 @@ export function MiniRadar({
         </text>
 
         {/* Islands */}
-        {WORLD_ISLANDS.map((island) => {
+        {islands.map((island) => {
           const dx = island.position.x - worldPos.x;
           const dz = island.position.z - worldPos.z;
           const rx = dx * cosH + dz * sinH;
